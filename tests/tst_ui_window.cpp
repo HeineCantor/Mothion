@@ -1,6 +1,8 @@
 // Tests for the UI layer: the main window, settings, shortcuts, import and export.
 
 #include "ui/TweenDialog.h"
+#include "ui/panels/timeline/TimelineView.h"
+#include "canvas/CanvasView.h"
 #include "ui/Theme.h"
 #include "test_common.h"
 
@@ -12,6 +14,34 @@ private:
     QTemporaryDir m_settingsDir;
 
 private slots:
+    // With the focus on the timeline Space plays, unless the pointer is over the canvas: then it is the canvas's, to pan.
+    void spaceOverTheCanvasPansNotPlays()
+    {
+        ui::MainWindow window;
+        window.resize(1200, 800);
+        window.show();
+        window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto *timeline = window.findChild<ui::TimelineView *>();
+        auto *canvas = window.findChild<canvas::CanvasView *>();
+        auto *play = window.findChild<QToolButton *>(QStringLiteral("playPause"));
+        QVERIFY(timeline && canvas && play);
+
+        timeline->setFocus();
+        canvas->setAttribute(Qt::WA_UnderMouse, false);
+        QTest::keyClick(timeline, Qt::Key_Space);
+        QVERIFY(play->isChecked());
+        QTest::keyClick(timeline, Qt::Key_Space);
+        QVERIFY(!play->isChecked());
+
+        timeline->setFocus();
+        canvas->setAttribute(Qt::WA_UnderMouse, true);
+        QTest::keyClick(timeline, Qt::Key_Space);
+        QVERIFY(!play->isChecked());
+        QVERIFY(canvas->hasFocus());
+        canvas->setAttribute(Qt::WA_UnderMouse, false);
+    }
+
     // Closing the window with the theme's style sheet on: the panels are restyled as they are taken apart, and must not
     // reach what is already gone.
     void aShownThemedWindowIsTakenApart()

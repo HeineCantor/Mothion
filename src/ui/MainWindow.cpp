@@ -1616,6 +1616,18 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
         }
     }
 
+    // Space over the canvas pans, even with the focus still on the timeline (where it plays): the pointer decides, as
+    // moving it over the canvas does not move the focus. Claimed here, it comes as a key press, taken above.
+    if (event->type() == QEvent::ShortcutOverride && m_canvas->underMouse() && !QApplication::activePopupWidget()) {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        auto *widget = qobject_cast<QWidget *>(watched);
+        if (key->key() == Qt::Key_Space && key->modifiers() == Qt::NoModifier && widget && widget != m_canvas
+            && isPartOf(widget, this) && !isTextEntry(widget)) {
+            event->accept();
+            return true;
+        }
+    }
+
     // A spin box claims Ctrl+Z for the text typed in it, so the document's
     // undo would not run while one has focus (after nudging a size, say).
     // Number fields have nothing worth undoing as text: leave them the keys.
