@@ -105,6 +105,9 @@ private:
     void dragTo(const QPointF &pen);
     void applyDrag();
     void settingsChanged();
+    // Leaving a mode takes away what it had placed: the pins, or the picked points. What they bent stays bent.
+    void modeChanged();
+    bool m_local = false; // the mode as of the last settings
 
     document::DocumentController *m_document;
     tools::ToolState *m_toolState;
@@ -129,6 +132,10 @@ private:
     {
         std::vector<Part> parts; // all bent by the one rig
         std::unique_ptr<puppet::PuppetRig> rig;
+        // What is meshed: what is drawn, or (with a selection) the whole of it (see PuppetSettings::wholeSelection).
+        puppet::Bitmask drawn;
+        std::optional<puppet::Bitmask> selected;
+        bool meshesSelection = false;
         QRect shown;                      // area last drawn by the warp
         bool changed = false;
         // The warp's own steps: the rig as it was before each, and those undone.

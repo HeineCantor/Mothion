@@ -44,6 +44,7 @@ PuppetTool::PuppetTool(document::DocumentController *document, tools::ToolState 
     , m_status(std::move(status))
     , m_repaint(std::move(repaint))
 {
+    m_local = m_toolState->puppetSettings().local;
     m_settingsConnection = QObject::connect(m_toolState, &tools::ToolState::puppetSettingsChanged, m_toolState,
                                             [this] { settingsChanged(); });
     using document::DocumentController;
@@ -114,6 +115,8 @@ bool PuppetTool::start(bool quiet)
             m_status(QObject::tr("Nothing to warp here"));
         return false;
     }
+    if (mask)
+        area |= mask->bounds; // all of it can be meshed
     puppet::Bitmask shape(area.x(), area.y(), area.width(), area.height());
     for (std::size_t k = 0; k < s->parts.size(); ++k) {
         puppet::RasterImage &source = s->parts[k].source;
@@ -124,7 +127,18 @@ bool PuppetTool::start(bool quiet)
                 shape.bits[i] = 1;
     }
 
-    s->rig = std::make_unique<puppet::PuppetRig>(shape, rigSettings(m_toolState->puppetSettings()));
+    s->drawn = std::move(shape);
+    if (mask) {
+        puppet::Bitmask selected = s->drawn;
+        for (int y = 0; y < selected.height; ++y)
+            for (int x = 0; x < selected.width; ++x)
+                if (mask->at(area.x() + x, area.y() + y) > 0)
+                    selected.set(x, y, true);
+        s->selected = std::move(selected);
+    }
+    s->meshesSelection = s->selected && m_toolState->puppetSettings().wholeSelection;
+    s->rig = std::make_unique<puppet::PuppetRig>(s->meshesSelection ? *s->selected : s->drawn,
+                                                 rigSettings(m_toolState->puppetSettings()));
     if (s->rig->isEmpty()) {
         m_document->cancelPaint();
         if (!quiet)
@@ -580,9 +594,24 @@ void PuppetTool::stepRadius(double steps)
     m_repaint();
 }
 
+void PuppetTool::modeChanged()
+{
+    clearSelection();
+    if (!m_session || m_session->rig->pins().empty())
+        return;
+    pushStep(m_session->rig->state()); // undone in the warp, as a pin removed is
+    m_session->rig->removeAllPins();
+    if (m_session->changed)
+        render();
+}
+
 void PuppetTool::settingsChanged()
 {
     m_repaint(); // the mesh may be shown or hidden
+    if (m_local != m_toolState->puppetSettings().local && !isActive()) {
+        m_local = !m_local;
+        modeChanged();
+    }
     if (m_session && m_localDrag) { // a radius changed mid-drag acts at once
         m_session->rig->setLocalRadius(m_toolState->puppetSettings().radius, kSettleIterations);
         m_session->stepChanged = true;
@@ -593,9 +622,16 @@ void PuppetTool::settingsChanged()
         return;
     const puppet::RigSettings now = rigSettings(m_toolState->puppetSettings());
     const puppet::RigSettings was = m_session->rig->settings();
-    if (now.density == was.density && now.expand == was.expand)
+    const bool whole = m_session->selected && m_toolState->puppetSettings().wholeSelection;
+    const bool reshaped = whole != m_session->meshesSelection;
+    if (!reshaped && now.density == was.density && now.expand == was.expand)
         return; // the radius, the mode, the mesh shown: nothing to remesh
     m_session->rig->setSettings(now);
+    if (reshaped) {
+        m_session->meshesSelection = whole;
+        m_session->rig->setShape(whole ? *m_session->selected : m_session->drawn);
+        m_selectedPins.clear(); // the pins may be others
+    }
     m_localPoints.clear(); // their vertices are gone
     if (m_session->changed)
         render();

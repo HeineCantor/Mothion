@@ -34,6 +34,8 @@ struct PuppetSettings
     // point under the pen and bends what lies within `radius` of it.
     bool local = false;
     double radius = 80.0; // document px
+    // With a selection, mesh all of it, empty parts too, not just what is drawn in it (and what that closes in).
+    bool wholeSelection = false;
 
     bool operator==(const PuppetSettings &) const = default;
 };

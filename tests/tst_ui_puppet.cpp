@@ -3,6 +3,7 @@
 #include "test_common.h"
 #include "canvas/VectorRender.h"
 #include "canvas/VectorWarp.h"
+#include "canvas/FrameRenderer.h"
 #include "core/puppet/PuppetRig.h"
 #include "core/puppet/WarpRaster.h"
 
@@ -455,6 +456,90 @@ private slots:
 
 
     // + during a radius drag widens what bends, at once.
+    // "Mesh whole selection": the empty parts of the selection are meshed too; without a selection, or with the box off,
+    // only what is drawn. Switched during a warp, the mesh follows.
+    void puppetMeshesTheWholeSelection()
+    {
+        tools::ToolState state;
+        document::DocumentController controller;
+        QImage image(40, 40, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        controller.importImage(image, QStringLiteral("piece"));
+        const QRect drawn = canvas::visibleBounds(*controller.document().cel(controller.currentCel())->drawingAt(0));
+        const QPointF empty(drawn.right() + 100, drawn.center().y());
+        QPainterPath area;
+        area.addRect(QRectF(drawn).adjusted(-20, -20, 150, 20));
+
+        auto pinsAt = [&](const QPointF &at) {
+            canvas::PuppetTool tool(&controller, &state, [](const QString &) {}, [] {});
+            tool.press(at, Qt::NoModifier);
+            tool.release(at, Qt::NoModifier);
+            const std::size_t pins = tool.pinCount();
+            tool.cancel();
+            return pins;
+        };
+        tools::PuppetSettings s = state.puppetSettings();
+        s.wholeSelection = true;
+        state.setPuppetSettings(s);
+        QCOMPARE(pinsAt(empty), std::size_t(0)); // no selection: what is drawn
+        controller.setSelection(area);
+        QCOMPARE(pinsAt(empty), std::size_t(1));
+        s.wholeSelection = false;
+        state.setPuppetSettings(s);
+        QCOMPARE(pinsAt(empty), std::size_t(0));
+
+        canvas::PuppetTool tool(&controller, &state, [](const QString &) {}, [] {});
+        const QPointF on(drawn.center());
+        tool.press(on, Qt::NoModifier);
+        tool.release(on, Qt::NoModifier);
+        s.wholeSelection = true;
+        state.setPuppetSettings(s);
+        tool.press(empty, Qt::NoModifier);
+        tool.release(empty, Qt::NoModifier);
+        QCOMPARE(tool.pinCount(), std::size_t(2));
+        s.wholeSelection = false; // the pin out of the drawing goes with its part of the mesh
+        state.setPuppetSettings(s);
+        QCOMPARE(tool.pinCount(), std::size_t(1));
+        tool.cancel();
+    }
+
+    // Going from Pins to Radius takes the pins away (what they bent stays), going back drops the picked points.
+    void changingPuppetModeDropsItsPins()
+    {
+        tools::ToolState state;
+        document::DocumentController controller;
+        QImage image(200, 40, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        controller.importImage(image, QStringLiteral("piece"));
+        const QRect drawn = canvas::visibleBounds(*controller.document().cel(controller.currentCel())->drawingAt(0));
+        canvas::PuppetTool tool(&controller, &state, [](const QString &) {}, [] {});
+        const QPointF left(drawn.left() + 10, drawn.center().y()), right(drawn.right() - 10, drawn.center().y());
+        tool.press(left, Qt::NoModifier);
+        tool.release(left, Qt::NoModifier);
+        tool.press(right, Qt::NoModifier);
+        tool.move(right + QPointF(0, 60), Qt::NoModifier);
+        tool.release(right + QPointF(0, 60), Qt::NoModifier);
+        QCOMPARE(tool.pinCount(), std::size_t(2));
+        const QRectF bent = tool.pendingBounds();
+
+        tools::PuppetSettings s = state.puppetSettings();
+        s.local = true;
+        state.setPuppetSettings(s);
+        QCOMPARE(tool.pinCount(), std::size_t(0));
+        QVERIFY(std::abs(tool.pendingBounds().bottom() - bent.bottom()) < 3);
+        QVERIFY(tool.undoStep()); // the pins back, as a step of the warp
+        QCOMPARE(tool.pinCount(), std::size_t(2));
+        QVERIFY(tool.redoStep());
+
+        tool.press(left, Qt::ShiftModifier);
+        tool.release(left, Qt::ShiftModifier);
+        QCOMPARE(tool.pickedPointCount(), std::size_t(1));
+        s.local = false;
+        state.setPuppetSettings(s);
+        QCOMPARE(tool.pickedPointCount(), std::size_t(0));
+        tool.cancel();
+    }
+
     void puppetRadiusChangesWhileDragging()
     {
         document::DocumentController controller;

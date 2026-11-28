@@ -66,6 +66,7 @@ private:
     QComboBox *m_meshDensity;
     QSpinBox *m_meshExpand;
     QCheckBox *m_showMesh;
+    QCheckBox *m_meshSelection;
     QComboBox *m_puppetMode;
     SliderField *m_puppetRadius;
     QLabel *m_puppetHelp;

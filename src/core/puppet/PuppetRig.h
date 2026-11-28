@@ -54,6 +54,8 @@ public:
     // Adds a pin where the deformed shape is at `at`; nothing if no mesh is there.
     std::optional<int> addPin(Vec2 at);
     void removePin(int pin);
+    // All the pins at once: the shape stays as they bent it (taken one at a time, the ones left would pull it back).
+    void removeAllPins();
     // Moves a pin and solves its mesh (`iterations` ARAP steps from the current state).
     void movePin(int pin, Vec2 to, int iterations = 8);
     // Moves several pins, each to its place, and solves each of their meshes once.
@@ -96,6 +98,8 @@ public:
 
     // Rebuilds the meshes with other settings, keeping pins and deformation.
     void setSettings(RigSettings settings);
+    // The same with another shape (pins that fall outside it are lost).
+    void setShape(const Bitmask &shape);
 
     // Everything a warp step changes (meshes, deformation, pins), to go back
     // to it: the undo steps inside an open warp.
@@ -116,6 +120,7 @@ public:
 
 private:
     void buildMeshes();
+    void rebuild(); // new meshes, carrying pins and deformation over
     void remesh(int mesh);
     std::optional<std::pair<int, Vec2>> restPointUnder(Vec2 at) const; // (mesh, rest point)
     // The pins' vertices of a mesh, once each, and where they are.

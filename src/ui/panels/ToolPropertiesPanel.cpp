@@ -139,6 +139,7 @@ ToolPropertiesPanel::ToolPropertiesPanel(ToolState *state, QWidget *parent)
     , m_meshDensity(new QComboBox(m_puppetControls))
     , m_meshExpand(new QSpinBox(m_puppetControls))
     , m_showMesh(new QCheckBox(tr("Show mesh"), m_puppetControls))
+    , m_meshSelection(new QCheckBox(tr("Mesh whole selection"), m_puppetControls))
     , m_puppetMode(new QComboBox(m_puppetControls))
     , m_puppetRadius(new SliderField(tr("Radius"), int(ToolState::kMinPuppetRadius),
                                      int(ToolState::kMaxPuppetRadius), QStringLiteral(" px"), m_puppetControls))
@@ -322,6 +323,10 @@ ToolPropertiesPanel::ToolPropertiesPanel(ToolState *state, QWidget *parent)
     puppet->addRow(m_puppetRadius);
     puppet->addRow(tr("Mesh density"), m_meshDensity);
     puppet->addRow(tr("Mesh expansion"), m_meshExpand);
+    m_meshSelection->setObjectName(QStringLiteral("puppetWholeSelection"));
+    m_meshSelection->setToolTip(tr("With a selection, mesh all of it, empty parts too.\n"
+                                   "Off, or with no selection: only what is drawn and what its outlines close in."));
+    puppet->addRow(m_meshSelection);
     puppet->addRow(m_showMesh);
     puppet->addRow(m_puppetHelp);
 
@@ -560,6 +565,8 @@ ToolPropertiesPanel::ToolPropertiesPanel(ToolState *state, QWidget *parent)
             [editPuppet](int v) { editPuppet([v](tools::PuppetSettings &s) { s.radius = v; }); });
     connect(m_showMesh, &QCheckBox::toggled, this,
             [editPuppet](bool on) { editPuppet([on](tools::PuppetSettings &s) { s.showMesh = on; }); });
+    connect(m_meshSelection, &QCheckBox::toggled, this,
+            [editPuppet](bool on) { editPuppet([on](tools::PuppetSettings &s) { s.wholeSelection = on; }); });
 
     auto editFill = [this](auto change) {
         tools::FillSettings s = m_state->fillSettings();
@@ -673,7 +680,7 @@ void ToolPropertiesPanel::showAdvancedSettings()
 void ToolPropertiesPanel::syncPuppetFromState()
 {
     const tools::PuppetSettings s = m_state->puppetSettings();
-    const QSignalBlocker b1(m_meshDensity), b2(m_meshExpand), b3(m_showMesh), b4(m_puppetMode);
+    const QSignalBlocker b1(m_meshDensity), b2(m_meshExpand), b3(m_showMesh), b4(m_puppetMode), b5(m_meshSelection);
     m_puppetMode->setCurrentIndex(s.local ? 1 : 0);
     m_puppetRadius->setValue(int(std::lround(s.radius)));
     m_puppetRadius->setEnabled(s.local);
@@ -688,6 +695,7 @@ void ToolPropertiesPanel::syncPuppetFromState()
                                        "Enter applies, Esc cancels."));
     m_meshDensity->setCurrentIndex(s.density);
     m_meshExpand->setValue(s.expand);
+    m_meshSelection->setChecked(s.wholeSelection);
     m_showMesh->setChecked(s.showMesh);
 }
 

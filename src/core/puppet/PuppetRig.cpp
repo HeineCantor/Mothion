@@ -351,6 +351,15 @@ void PuppetRig::removePin(int pin)
     remesh(mesh);
 }
 
+void PuppetRig::removeAllPins()
+{
+    std::vector<Pin> gone = std::move(m_pins);
+    m_pins.clear();
+    for (std::size_t m = 0; m < m_meshes.size(); ++m)
+        if (std::any_of(gone.begin(), gone.end(), [m](const Pin &p) { return p.mesh == int(m); }))
+            remesh(int(m));
+}
+
 void PuppetRig::movePin(int pin, Vec2 to, int iterations)
 {
     if (pin < 0 || pin >= int(m_pins.size()))
@@ -444,6 +453,18 @@ void PuppetRig::setSettings(RigSettings settings)
     if (settings.density == m_settings.density && settings.expand == m_settings.expand)
         return;
     m_settings = settings;
+    rebuild();
+}
+
+void PuppetRig::setShape(const Bitmask &shape)
+{
+    m_shape = shape;
+    rebuild();
+}
+
+void PuppetRig::rebuild()
+{
+    m_local.reset(); // its vertices are of the meshes that go
     // Keep the old meshes to carry the deformation over, then rebuild.
     std::vector<Mesh> old = std::move(m_meshes);
     std::vector<Pin> pins = std::move(m_pins);
