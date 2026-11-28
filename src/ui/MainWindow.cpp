@@ -330,6 +330,16 @@ MainWindow::MainWindow(QWidget *parent)
     m_dockLayout->restore();
 }
 
+MainWindow::~MainWindow()
+{
+    // The children go in the order they were made, and these were made first: but the panels and the canvas read them to
+    // the last (a panel restyled as it is taken apart asks for its size again). To the end of the line, so they go last.
+    for (QObject *kept : std::initializer_list<QObject *>{m_toolState, m_brushes, m_colorSets, m_document}) {
+        kept->setParent(nullptr);
+        kept->setParent(this);
+    }
+}
+
 void MainWindow::createCommandBar()
 {
     // The keys of every command come from Shortcuts, by id.

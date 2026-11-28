@@ -51,6 +51,7 @@ class MainWindow : public QMainWindow
 
 public:
     explicit MainWindow(QWidget *parent = nullptr);
+    ~MainWindow() override;
 
     // Opens a project (no unsaved-changes question); false if it could not be read.
     bool openFile(const QString &path);

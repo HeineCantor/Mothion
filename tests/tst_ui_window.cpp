@@ -1,6 +1,7 @@
 // Tests for the UI layer: the main window, settings, shortcuts, import and export.
 
 #include "ui/TweenDialog.h"
+#include "ui/Theme.h"
 #include "test_common.h"
 
 class TestUiWindow : public QObject
@@ -11,6 +12,21 @@ private:
     QTemporaryDir m_settingsDir;
 
 private slots:
+    // Closing the window with the theme's style sheet on: the panels are restyled as they are taken apart, and must not
+    // reach what is already gone.
+    void aShownThemedWindowIsTakenApart()
+    {
+        ui::applyDarkTheme(*qApp);
+        for (int i = 0; i < 3; ++i) {
+            ui::MainWindow window;
+            window.resize(1200, 800);
+            window.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            QCoreApplication::processEvents();
+        }
+        qApp->setStyleSheet(QString());
+    }
+
     // The vector eraser's mode is remembered: a new window has the one last set, and changing it changes what is kept.
     void theVectorEraserModeIsRemembered()
     {
