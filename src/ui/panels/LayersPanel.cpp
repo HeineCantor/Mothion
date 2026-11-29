@@ -18,7 +18,6 @@
 #include "ui/panels/timeline/TimelineView.h"
 
 #include <QMessageBox>
-#include <QFileDialog>
 #include <QComboBox>
 #include <QDrag>
 #include <QDropEvent>
@@ -410,7 +409,7 @@ LayersPanel::LayersPanel(DocumentController *document, QWidget *parent)
     , m_addPerspective(actionButton(IconId::AddPerspective, tr("New perspective layer"), this))
     , m_addVector(actionButton(IconId::AddVector, tr("New vector layer"), this))
     , m_addModelLayer(actionButton(IconId::NewModel3D,
-                                   tr("New 3D layer, from glTF files (.glb or .gltf): drag its joints to pose it (IK), "
+                                   tr("New 3D layer, from glTF files or .blend scenes: drag its joints to pose it (IK), "
                                       "Shift+drag to aim one bone, Ctrl+drag to twist a bone, drag on nothing to turn round it"),
                                    this))
     , m_addTimeLayer(actionButton(IconId::AddTimeLayer, tr("New time layer: one layer in every frame of the cel"), this))
@@ -1577,8 +1576,8 @@ void LayersPanel::addModelLayerClicked()
     if (m_focus == Focus::Camera)
         return;
     // Several files chosen together go into the one layer.
-    const QStringList paths = QFileDialog::getOpenFileNames(this, tr("New 3D layer"), QString(),
-                                                            tr("glTF models (*.glb *.gltf)"));
+    QTemporaryDir converted; // where the .glb of a .blend is, until the layer has read it
+    const QStringList paths = chooseModelFiles(this, tr("New 3D layer"), converted);
     if (paths.isEmpty())
         return;
     m_focus = Focus::Layer; // the new layer is shown as current

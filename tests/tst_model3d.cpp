@@ -4,6 +4,7 @@
 #include "canvas/ModelRenderer.h"
 #include "core/document/commands/CelCommands.h"
 #include "core/rig3d/Ik.h"
+#include "io/BlenderModel.h"
 #include "ui/panels/timeline/TimelineView.h"
 #include "document/DocumentController.h"
 #include "io/ProjectFile.h"
@@ -618,6 +619,43 @@ private slots:
         QVERIFY(cel());
         QCOMPARE(cel()->motion().keys(doc::Channel::Deform).size(), std::size_t(1));
         QCOMPARE(controller.document().deformPoseAt(*cel(), 5), first);
+    }
+
+    // The .blend scenes go through a Blender: here a stand-in, to see what is asked of it and what is made of its answer.
+    void blendSceneThroughBlender()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("The stand-in for Blender is a shell script");
+#endif
+        QTemporaryDir dir;
+        const QString blender = dir.filePath(QStringLiteral("blender"));
+        auto standIn = [&](const QByteArray &body) {
+            QFile file(blender);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("#!/bin/sh\nfor last; do :; done\n" + body);
+            file.close();
+            file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        };
+        const QString arm = writeArm(dir), out = dir.filePath(QStringLiteral("out.glb"));
+        const QString blend = dir.filePath(QStringLiteral("hero.blend"));
+        QFile scene(blend);
+        QVERIFY(scene.open(QIODevice::WriteOnly));
+        scene.close();
+        QString error;
+        QStringList warnings;
+        standIn("echo 'MOTHION WARNING: half a mesh'\ncp '" + arm.toUtf8() + "' \"$last\"\n");
+        QVERIFY2(io::exportBlendModel(blender, blend, out, &error, &warnings), qPrintable(error));
+        QCOMPARE(warnings, QStringList{QStringLiteral("hero.blend: half a mesh")});
+        document::DocumentController controller;
+        QVERIFY(addModel(controller, {out}) != doc::kNoId);
+        QFile::remove(out);
+        standIn("echo 'MOTHION ERROR: no visible mesh'\nexit 1\n");
+        QVERIFY(!io::exportBlendModel(blender, blend, out, &error, &warnings));
+        QCOMPARE(error, QStringLiteral("no visible mesh"));
+        // Cancelled: no error to tell.
+        standIn("exec sleep 30\n");
+        QVERIFY(!io::exportBlendModel(blender, blend, out, &error, &warnings, [] { return true; }));
+        QVERIFY(error.isEmpty());
     }
 
     void doubleClickAsksForSettings()

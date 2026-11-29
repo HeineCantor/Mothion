@@ -3,6 +3,13 @@
 #include "core/rig3d/Pose.h"
 #include "document/DocumentController.h"
 
+#include "io/BlenderAddOn.h"
+#include "io/BlenderModel.h"
+#include <QSettings>
+#include <QProgressDialog>
+#include <QFileInfo>
+#include <QDir>
+#include <QCoreApplication>
 #include <QMessageBox>
 #include <QMenu>
 #include <QFileDialog>
@@ -222,6 +229,67 @@ void BlendShapesDialog::finish()
     m_document->finishCelPose(m_cel, before);
 }
 
+namespace {
+
+// The Blender to run: the one set or found; else asked for, and remembered. Empty if there is none.
+QString blenderToRun(QWidget *parent, const QString &title)
+{
+    QSettings settings;
+    QString blender = io::findBlender(settings.value(QStringLiteral("blender/path")).toString());
+    if (!blender.isEmpty())
+        return blender;
+    QMessageBox::information(parent, title,
+                             QObject::tr("Blender was not found. Choose its program (blender, or blender.exe)."));
+    blender = QFileDialog::getOpenFileName(parent, QObject::tr("Where is Blender?"));
+    if (blender.isEmpty() || io::findBlender(blender) != blender)
+        return {};
+    settings.setValue(QStringLiteral("blender/path"), blender);
+    return blender;
+}
+
+} // namespace
+
+QStringList chooseModelFiles(QWidget *parent, const QString &title, QTemporaryDir &converted)
+{
+    QStringList paths = QFileDialog::getOpenFileNames(
+        parent, title, QString(), QObject::tr("3D models (*.glb *.gltf *.blend);;glTF (*.glb *.gltf);;Blender (*.blend)"));
+    QStringList warnings;
+    QString blender;
+    for (int i = 0; i < paths.size(); ++i) {
+        const QFileInfo info(paths[i]);
+        if (info.suffix().compare(QLatin1String("blend"), Qt::CaseInsensitive) != 0)
+            continue;
+        if (blender.isEmpty())
+            blender = blenderToRun(parent, title);
+        if (blender.isEmpty())
+            return {};
+        // A folder each: the .glb is named after the scene (the layer takes its name), and two may be called alike.
+        const QString out = converted.filePath(QStringLiteral("%1/%2.glb").arg(i).arg(info.completeBaseName()));
+        QDir().mkpath(QFileInfo(out).path());
+        QProgressDialog progress(QObject::tr("Blender is exporting %1…").arg(info.fileName()), QObject::tr("Cancel"), 0, 0,
+                                 parent);
+        progress.setWindowTitle(title);
+        progress.setWindowModality(Qt::WindowModal);
+        progress.setMinimumDuration(0);
+        progress.show();
+        QString error;
+        const bool ok = io::exportBlendModel(blender, paths[i], out, &error, &warnings, [&progress] {
+            QCoreApplication::processEvents();
+            return progress.wasCanceled();
+        });
+        if (!ok) {
+            progress.reset();
+            if (!error.isEmpty()) // (none: cancelled)
+                QMessageBox::warning(parent, title, QStringLiteral("%1: %2").arg(info.fileName(), error));
+            return {};
+        }
+        paths[i] = out;
+    }
+    if (!warnings.isEmpty())
+        QMessageBox::warning(parent, title, warnings.join(QLatin1Char('\n')));
+    return paths;
+}
+
 void addModelLayerActions(QMenu &menu, document::DocumentController *document, doc::CelId modelCel, QWidget *parent)
 {
     const doc::Cel *cel = document->document().cel(modelCel);
@@ -235,8 +303,8 @@ void addModelLayerActions(QMenu &menu, document::DocumentController *document, d
     shapes->setEnabled(!cel->model().isEmpty() && !cel->model().model()->morphs.empty());
     // More models in the layer, seen by the same camera, and one out of it.
     QAction *more = menu.addAction(QObject::tr("Add models…"), parent, [document, modelCel, parent] {
-        const QStringList paths = QFileDialog::getOpenFileNames(parent, QObject::tr("Add models"), QString(),
-                                                                QObject::tr("glTF models (*.glb *.gltf)"));
+        QTemporaryDir converted;
+        const QStringList paths = chooseModelFiles(parent, QObject::tr("Add models"), converted);
         QString error;
         if (!paths.isEmpty() && !document->addModels(modelCel, paths, &error) && !error.isEmpty())
             QMessageBox::warning(parent, QObject::tr("Add models"), error);

@@ -12,8 +12,8 @@ the canvas side is `src/canvas/ModelRenderer.*` and `src/canvas/ModelGizmo.*`. T
 
 ## Using it
 
-- **New 3D layer**: the cube button in the Layers panel opens one or more `.glb` files, or `.gltf` files that keep
-  their buffers inside (data URIs). The layer goes into the current cel. On an empty frame a drawing is made first
+- **New 3D layer**: the cube button in the Layers panel opens one or more `.glb` files, `.gltf` files that keep their
+  buffers inside (data URIs), or `.blend` scenes (see *From Blender* below). The layer goes into the current cel. On an empty frame a drawing is made first
   (for the whole scene if the cel has none). The files are kept whole in the project. The layer takes part in the
   stack like any other (opacity, blend, order), but nothing is painted on it. The gizmo is there while it is the
   current layer.
@@ -43,6 +43,18 @@ the canvas side is `src/canvas/ModelRenderer.*` and `src/canvas/ModelGizmo.*`. T
 - **Blend shapes**: the layer's menu, *Blend shapes…*: one slider per morph target, keyed with the pose.
 
 The cel's other channels (position, rotation, scale, opacity) work as on any cel: they move the rendered picture.
+
+## From Blender
+
+A `.blend` is made into a `.glb` by a Blender run in the background (`io::exportBlendModel`, with
+`blender/export_model.py`), with the user's add-ons off and the file's own scripts not run. The `.blend` is not saved,
+and the layer keeps no link to it: after changing the scene, add the model again. Blender is looked for as for the live
+link, and asked for if it is not found.
+
+What is **visible** in the scene is exported. Mirror modifiers are applied (not on meshes with shape keys: a warning
+says so). A generated **Rigify** rig is cleaned up, because its plain export is no skeleton (arms, thighs and the face
+hang loose from the armature): only the `DEF-` bones are kept, each hung from its deform parent, and the twist segments
+of the limbs are merged into the first one with their weights.
 
 ## Data path
 

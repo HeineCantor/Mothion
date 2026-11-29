@@ -102,6 +102,7 @@ qt_add_library(mothion_gui STATIC
     io/BlenderLinkServer.h io/BlenderLinkServer.cpp
     io/BlenderFrameCache.h io/BlenderFrameCache.cpp
     io/BlenderAddOn.h io/BlenderAddOn.cpp
+    io/BlenderModel.h io/BlenderModel.cpp
 
     tools/ToolState.h tools/ToolState.cpp
     tools/Preferences.h tools/Preferences.cpp
@@ -256,6 +257,12 @@ qt_add_resources(mothion_gui "mothion_addon"
     PREFIX "/"
     BASE "${PROJECT_BINARY_DIR}"
     FILES "${PROJECT_BINARY_DIR}/blender/mothion_link.zip"
+)
+# The script that makes a .blend a model to pose (blender/export_model.py), kept in the program for io::exportBlendModel().
+qt_add_resources(mothion_gui "mothion_export_model"
+    PREFIX "/"
+    BASE "${PROJECT_SOURCE_DIR}"
+    FILES "${PROJECT_SOURCE_DIR}/blender/export_model.py"
 )
 # Tablet backend selection: Wintab needs Qt's private GUI API, Windows only.
 if(WIN32 AND MOTHION_ENABLE_WINTAB)

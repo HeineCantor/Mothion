@@ -4,6 +4,8 @@
 #include "core/rig3d/JointLimit.h"
 
 #include <QDialog>
+#include <QStringList>
+#include <QTemporaryDir>
 
 #include <optional>
 #include <vector>
@@ -63,6 +65,11 @@ private:
     std::vector<QSlider *> m_sliders;
     std::optional<doc::CelMotion> m_before; // while a slider moves: the motion it began with
 };
+
+// Asks for the files of models (glTF, or .blend scenes); each .blend is made into a .glb in `converted` by a Blender run
+// in the background (asked for where it is if it is not found). The files to read: none if nothing was chosen, or a
+// scene could not be made into a model (told to the person).
+QStringList chooseModelFiles(QWidget *parent, const QString &title, QTemporaryDir &converted);
 
 // What a 3D layer's menu has (by its cel, doc::TimeLayer::model): its blend shapes, more models in it and one out of it.
 void addModelLayerActions(QMenu &menu, document::DocumentController *document, doc::CelId modelCel, QWidget *parent);
