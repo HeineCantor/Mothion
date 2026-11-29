@@ -9,7 +9,7 @@
 
 namespace mothion::canvas {
 
-// A 3D model cel's model in a pose (the numbers of its Deform key, see rig3d::Pose), drawn as the pose's camera sees it
+// A 3D layer's model in a pose (the numbers of its Deform key, see rig3d::Pose), drawn as the pose's camera sees it
 // onto a picture of `size` (the page's): premultiplied ARGB, transparent where the model is not.
 //
 // The mesh is posed on the CPU (blend shapes, then linear blend skinning: rig3d::posedMeshes) and drawn by OpenGL into

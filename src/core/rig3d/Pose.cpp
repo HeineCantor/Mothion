@@ -12,9 +12,22 @@ namespace {
 constexpr double kRadians = kPi / 180.0;
 } // namespace
 
+int Model::partOf(int node) const
+{
+    for (std::size_t i = 0; i < parts.size(); ++i)
+        if (node >= parts[i].firstNode && node < parts[i].firstNode + parts[i].nodeCount)
+            return int(i);
+    return 0;
+}
+
 std::vector<int> Model::joints() const
 {
     std::vector<int> out;
+    if (!parts.empty()) { // each part's own (a part with no skin has all its nodes), in their order
+        for (const Part &part : parts)
+            out.insert(out.end(), part.joints.begin(), part.joints.end());
+        return out;
+    }
     std::vector<bool> seen(nodes.size(), false);
     for (const Skin &skin : skins)
         for (int j : skin.joints)
@@ -129,6 +142,7 @@ void computeRestBounds(Model &model)
     model.boundsRadius = 0;
     if (lo.x <= hi.x) {
         model.boundsCenter = (lo + hi) * 0.5;
+        model.boundsHalf = (hi - lo) * 0.5;
         model.boundsRadius = std::max(1e-6, length(hi - lo) * 0.5);
     }
 }
@@ -157,13 +171,16 @@ Pose Pose::rest(const Model &model)
                                                                                 : 0.0);
     }
     p.camera = framingCamera(model);
+    p.placements.resize(std::size_t(model.partCount()));
+    for (std::size_t i = 0; i < model.parts.size(); ++i)
+        p.placements[i] = model.parts[i].rest;
     return p;
 }
 
 std::vector<double> Pose::toNumbers() const
 {
     std::vector<double> out;
-    out.reserve(kCameraNumbers + rotations.size() * kNodeNumbers + morphs.size());
+    out.reserve(kCameraNumbers + rotations.size() * kNodeNumbers + morphs.size() + placements.size() * kPlacementNumbers);
     out.insert(out.end(), {camera.yaw, camera.pitch, camera.distance, camera.target.x, camera.target.y, camera.target.z,
                            camera.fov});
     for (std::size_t i = 0; i < rotations.size(); ++i) {
@@ -172,6 +189,11 @@ std::vector<double> Pose::toNumbers() const
         out.insert(out.end(), {q.w, q.x, q.y, q.z, t.x, t.y, t.z});
     }
     out.insert(out.end(), morphs.begin(), morphs.end());
+    for (const Placement &p : placements) {
+        const Vec3 &t = p.translation;
+        const Quat &q = p.rotation;
+        out.insert(out.end(), {t.x, t.y, t.z, q.w, q.x, q.y, q.z, p.scale});
+    }
     return out;
 }
 
@@ -192,6 +214,15 @@ Pose Pose::fromNumbers(const Model &model, const std::vector<double> &n)
     }
     for (std::size_t m = 0; m < p.morphs.size(); ++m, ++i)
         p.morphs[m] = at(i, p.morphs[m]);
+    for (Placement &placement : p.placements) {
+        const Vec3 t = placement.translation;
+        placement.translation = {at(i, t.x), at(i + 1, t.y), at(i + 2, t.z)};
+        const Quat r = placement.rotation;
+        const Quat q{at(i + 3, r.w), at(i + 4, r.x), at(i + 5, r.y), at(i + 6, r.z)};
+        placement.rotation = q.norm() > 1e-12 ? q.normalized() : r;
+        placement.scale = at(i + 7, placement.scale);
+        i += kPlacementNumbers;
+    }
     return p;
 }
 
@@ -201,7 +232,12 @@ std::vector<Mat4> globalMatrices(const Model &model, const Pose &pose)
     for (int n : model.order) {
         const Node &node = model.nodes[std::size_t(n)];
         const Mat4 local = Mat4::trs(pose.translations[std::size_t(n)], pose.rotations[std::size_t(n)], node.scale);
-        g[std::size_t(n)] = node.parent >= 0 ? g[std::size_t(node.parent)] * local : local;
+        if (node.parent >= 0) {
+            g[std::size_t(n)] = g[std::size_t(node.parent)] * local;
+        } else {
+            const std::size_t part = std::size_t(model.partOf(n));
+            g[std::size_t(n)] = part < pose.placements.size() ? pose.placements[part].matrix() * local : local;
+        }
     }
     return g;
 }
@@ -217,6 +253,58 @@ Projection projectionOf(const Model &model, const OrbitCamera &camera, double wi
     p.width = width;
     p.height = height;
     return p;
+}
+
+Projection projectionOf(const Model &model, const Pose &pose, double width, double height)
+{
+    Vec3 center;
+    double radius = 1;
+    restBounds(model, center, radius);
+    for (std::size_t i = 0; i < pose.placements.size() && i < std::size_t(model.partCount()); ++i) {
+        const Vec3 own = model.parts.empty() ? center : model.parts[i].boundsCenter;
+        double r = radius;
+        if (!model.parts.empty())
+            r = model.parts[i].boundsRadius;
+        const Placement &p = pose.placements[i];
+        radius = std::max(radius, length(p.matrix().point(own) - center) + r * std::abs(p.scale));
+    }
+    radius += length(center - pose.camera.target);
+    Projection p;
+    p.viewProjection = pose.camera.projection(width / std::max(height, 1.0), radius) * pose.camera.view();
+    p.width = width;
+    p.height = height;
+    return p;
+}
+
+Pose remapPose(const Model &from, const Pose &pose, const Model &to, const std::vector<int> &partFrom)
+{
+    auto nodes = [](const Model &m, int part) {
+        return m.parts.empty() ? std::pair{0, int(m.nodes.size())}
+                               : std::pair{m.parts[std::size_t(part)].firstNode, m.parts[std::size_t(part)].nodeCount};
+    };
+    auto morphs = [](const Model &m, int part) {
+        return m.parts.empty() ? std::pair{0, int(m.morphs.size())}
+                               : std::pair{m.parts[std::size_t(part)].firstMorph, m.parts[std::size_t(part)].morphCount};
+    };
+    Pose out = Pose::rest(to);
+    out.camera = pose.camera;
+    for (int part = 0; part < to.partCount() && std::size_t(part) < partFrom.size(); ++part) {
+        const int old = partFrom[std::size_t(part)];
+        if (old < 0 || old >= from.partCount())
+            continue;
+        const auto [a, count] = nodes(from, old);
+        const auto [b, newCount] = nodes(to, part);
+        for (int i = 0; i < std::min(count, newCount); ++i) {
+            out.rotations[std::size_t(b + i)] = pose.rotations[std::size_t(a + i)];
+            out.translations[std::size_t(b + i)] = pose.translations[std::size_t(a + i)];
+        }
+        const auto [c, shapes] = morphs(from, old);
+        const auto [d, newShapes] = morphs(to, part);
+        for (int i = 0; i < std::min(shapes, newShapes); ++i)
+            out.morphs[std::size_t(d + i)] = pose.morphs[std::size_t(c + i)];
+        out.placements[std::size_t(part)] = pose.placements[std::size_t(old)];
+    }
+    return out;
 }
 
 Vec3 Projection::toPage(const Vec3 &p) const

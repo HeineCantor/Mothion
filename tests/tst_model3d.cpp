@@ -1,9 +1,10 @@
-// 3D model cels: made from a glTF file, drawn, saved, and posed on the canvas.
+// 3D layers: made from a glTF file, drawn, saved, and posed on the canvas.
 #include "canvas/CanvasView.h"
 #include "canvas/FrameRenderer.h"
 #include "canvas/ModelRenderer.h"
 #include "core/document/commands/CelCommands.h"
 #include "core/rig3d/Ik.h"
+#include "ui/panels/timeline/TimelineView.h"
 #include "document/DocumentController.h"
 #include "io/ProjectFile.h"
 #include "rig3d_fixture.h"
@@ -41,6 +42,12 @@ bool isPaper(QRgb pixel)
     return (pixel & 0xffffff) == (kPaper.rgb() & 0xffffff);
 }
 
+// A 3D layer of the file(s) in the current cel; the id of its cel, kNoId if it could not be made.
+doc::CelId addModel(document::DocumentController &controller, const QStringList &paths, QString *error = nullptr)
+{
+    return controller.addModelLayer(paths, error) ? controller.currentModelCel() : doc::kNoId;
+}
+
 // How many pixels of the image are not the paper.
 int inked(const QImage &image)
 {
@@ -64,28 +71,54 @@ private slots:
         QTemporaryDir dir;
         document::DocumentController controller;
         const int cels = controller.document().celCount();
+        const doc::CelId host = controller.currentCel();
         QString error;
-        QVERIFY(controller.addModelCel(writeArm(dir), &error));
-        QCOMPARE(controller.document().celCount(), cels + 1);
-        const doc::Cel *cel = controller.document().cel(controller.currentCel());
+        QVERIFY(addModel(controller, {writeArm(dir)}) != doc::kNoId);
+        controller.undo();
+        controller.addLayer(true); // a frame with a layer to be above
+        if (!controller.document().cel(host)->drawingAt(0))
+            controller.insertFrame(host, 0, false);
+        QVERIFY(controller.document().cel(host)->drawingAt(0));
+        const std::size_t layers = controller.document().cel(host)->drawingAt(0)->layers.size();
+        const doc::CelId id = addModel(controller, {writeArm(dir)}, &error);
+        QVERIFY(id != doc::kNoId);
+        // In the cel there was, not a cel of its own.
+        QCOMPARE(controller.document().celCount(), cels);
+        QCOMPARE(controller.currentCel(), host);
+        const doc::Drawing *drawing = controller.document().cel(host)->drawingAt(0);
+        QCOMPARE(drawing->layers.size(), layers + 1);
+        const doc::Layer *layer = drawing->layer(controller.currentLayer());
+        QVERIFY(layer && layer->kind == doc::LayerKind::Model && layer->time);
+        QCOMPARE(layer->properties.name, std::string("arm"));
+        const doc::Cel *cel = controller.document().cel(id);
         QVERIFY(cel && cel->properties().model3d);
-        QCOMPARE(cel->properties().name, std::string("arm"));
+        QCOMPARE(controller.document().indexOf(id), -1);
         QCOMPARE(cel->model().model()->nodes.size(), std::size_t(5));
         QCOMPARE(cel->model().joints.size(), std::size_t(5));
-        QCOMPARE(cel->deformer().rest.size(), std::size_t(rig3d::kCameraNumbers + 5 * rig3d::kNodeNumbers));
+        QCOMPARE(cel->deformer().rest.size(),
+                 std::size_t(rig3d::kCameraNumbers + 5 * rig3d::kNodeNumbers + rig3d::kPlacementNumbers));
         QVERIFY(doc::hasChannel(cel->properties(), doc::Channel::Deform));
-        QVERIFY(doc::hasChannel(cel->properties(), doc::Channel::Position));
+        QVERIFY(!doc::hasChannel(cel->properties(), doc::Channel::Position));
+        // Nothing is painted on it.
+        QString reason;
+        QVERIFY(!controller.beginPaint(false, &reason));
+        QVERIFY(!reason.isEmpty());
         controller.undo();
-        QCOMPARE(controller.document().celCount(), cels);
+        QVERIFY(!controller.document().cel(id));
+        QCOMPARE(controller.document().cel(host)->drawingAt(0)->layers.size(), layers);
+        controller.redo();
+        QVERIFY(controller.document().cel(id));
+        controller.undo();
         // A file that is no model: refused, and why.
         const QString junk = dir.filePath(QStringLiteral("junk.glb"));
         QFile file(junk);
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write("not a model");
         file.close();
-        QVERIFY(!controller.addModelCel(junk, &error));
+        error.clear();
+        QCOMPARE(addModel(controller, {junk}, &error), doc::kNoId);
         QVERIFY(!error.isEmpty());
-        QCOMPARE(controller.document().celCount(), cels);
+        QCOMPARE(controller.document().cel(host)->drawingAt(0)->layers.size(), layers);
     }
 
     void drawnOnTheFrame()
@@ -96,7 +129,7 @@ private slots:
         canvas::FrameRenderer empty;
         empty.renderAll(controller.document(), 0);
         const int before = inked(empty.image());
-        QVERIFY(controller.addModelCel(writeArm(dir)));
+        QVERIFY(addModel(controller, {writeArm(dir)}) != doc::kNoId);
         canvas::FrameRenderer renderer;
         renderer.renderAll(controller.document(), 0);
         const int after = inked(renderer.image());
@@ -117,8 +150,8 @@ private slots:
         QTemporaryDir dir;
         document::DocumentController controller;
         controller.newDocument(200, 200, 24, 10, Qt::white);
-        QVERIFY(controller.addModelCel(writeArm(dir)));
-        const doc::Cel *cel = controller.document().cel(controller.currentCel());
+        const doc::Cel *cel = controller.document().cel(addModel(controller, {writeArm(dir)}));
+        QVERIFY(cel);
         const QImage first = canvas::renderModel(cel->model(), cel->deformer().rest, QSize(200, 200));
         const bool gl = canvas::modelRendererUsedOpenGL();
         qputenv("MOTHION_SOFTWARE_3D", "1");
@@ -144,8 +177,7 @@ private slots:
         QTemporaryDir dir;
         document::DocumentController controller;
         controller.setSceneLength(20);
-        QVERIFY(controller.addModelCel(writeArm(dir, true)));
-        const doc::CelId id = controller.currentCel();
+        const doc::CelId id = addModel(controller, {writeArm(dir, true)});
         rig3d::JointSettings s;
         s.anchor = true;
         s.stiffness = 0.25;
@@ -171,65 +203,91 @@ private slots:
         QVERIFY2(loaded, qPrintable(error));
         const doc::Cel *back = loaded->cel(id);
         QVERIFY(back && back->properties().model3d);
-        QCOMPARE(back->model().source->bytes, cel->model().source->bytes);
-        QCOMPARE(back->model().source->fileName, std::string("arm.gltf"));
+        QCOMPARE(back->model().sources()[0]->bytes, cel->model().sources()[0]->bytes);
+        QCOMPARE(back->model().sources()[0]->fileName, std::string("arm.gltf"));
         QVERIFY(back->model().joints[1] == s);
         QVERIFY(back->model().joints[2] == rig3d::JointSettings{});
         QCOMPARE(back->deformer().rest, cel->deformer().rest);
         QCOMPARE(loaded->deformPoseAt(*back, 4), controller.document().deformPoseAt(*cel, 4));
+        const doc::Cel *host = loaded->cel(controller.currentCel());
+        QVERIFY(host && host->timeLayers().size() == 1 && host->timeLayers()[0].model->id() == id);
     }
 
-    // The branch the model cels were made on saved them as format 21 (which main gave to the time layers).
-    void openedFromTheBranchFormat()
+    // Formats up to 25 had 3D model cels: read as a cel with a 3D layer, which has the keys of the pose.
+    void modelCelsOfOlderFilesBecomeLayers()
     {
         QTemporaryDir dir;
         document::DocumentController controller;
-        QVERIFY(controller.addModelCel(writeArm(dir)));
+        controller.setSceneLength(12);
         const doc::CelId id = controller.currentCel();
-        const QString path = dir.filePath(QStringLiteral("branch.moth"));
+        const QString path = dir.filePath(QStringLiteral("old.moth"));
         QString error;
         QVERIFY2(io::saveProject(controller.document(), path, &error), qPrintable(error));
+        const std::vector<std::uint8_t> bytes = rig3d_fixture::armGltf(false);
+        // A key of the pose as a file before format 25 had it: with no placement.
+        const rig3d::Model model = *doc::makeModelSource("arm.gltf", bytes)->model;
+        rig3d::Pose pose = rig3d::Pose::rest(model);
+        pose.rotations[2] = rig3d::Quat::axisAngle({0, 0, 1}, 0.5);
+        std::vector<double> numbers = pose.toNumbers();
+        numbers.resize(numbers.size() - rig3d::kPlacementNumbers);
+        QStringList list;
+        for (double v : numbers)
+            list << QString::number(v, 'g', 17);
         {
             QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("downgrade"));
             db.setDatabaseName(path);
             QVERIFY(db.open());
             QSqlQuery q(db);
-            QVERIFY(q.exec(QStringLiteral("drop table time_layer_places")));
-            QVERIFY(q.exec(QStringLiteral("drop table time_layers")));
-            QVERIFY(q.exec(QStringLiteral("pragma user_version = 21")));
+            QVERIFY(q.exec(QStringLiteral("delete from exposures")));
+            QVERIFY(q.exec(QStringLiteral("create table model_cels (cel integer primary key, file_name text, model blob, joints text)")));
+            q.prepare(QStringLiteral("insert into model_cels values (?, 'arm.gltf', ?, '[]')"));
+            q.addBindValue(qlonglong(id));
+            q.addBindValue(QByteArray(reinterpret_cast<const char *>(bytes.data()), qsizetype(bytes.size())));
+            QVERIFY(q.exec());
+            QVERIFY(q.exec(QStringLiteral("pragma user_version = 22")));
             db.close();
         }
         QSqlDatabase::removeDatabase(QStringLiteral("downgrade"));
         std::unique_ptr<doc::Document> loaded = io::loadProject(path, &error);
         QVERIFY2(loaded, qPrintable(error));
-        QVERIFY(loaded->cel(id) && loaded->cel(id)->properties().model3d);
-        QVERIFY(!loaded->cel(id)->model().isEmpty());
+        const doc::Cel *host = loaded->cel(id);
+        QVERIFY(host && !host->properties().model3d);
+        QCOMPARE(host->timeLayers().size(), std::size_t(1));
+        const doc::Cel *layer = host->timeLayers()[0].model.get();
+        QVERIFY(layer && !layer->model().isEmpty());
+        // In every frame of the scene.
+        QVERIFY(host->drawingAt(0) && host->drawingAt(11));
+        QVERIFY(host->drawingAt(0)->layer(host->timeLayers()[0].id)->kind == doc::LayerKind::Model);
+        QVERIFY(loaded->nextCelId() > layer->id());
     }
 
     void copiedAndPasted()
     {
         QTemporaryDir dir;
         document::DocumentController controller;
-        QVERIFY(controller.addModelCel(writeArm(dir)));
-        const doc::CelId id = controller.currentCel();
+        const doc::CelId id = addModel(controller, {writeArm(dir)});
         rig3d::JointSettings s;
         s.anchor = true;
         QVERIFY(controller.setModelJoint(id, 1, s));
-        controller.copyCel(id);
+        const doc::CelId host = controller.currentCel();
+        controller.copyCel(host);
+        QVERIFY(controller.setModelJoint(id, 2, s)); // after the copy: not the copy's
         const doc::CelId pasted = controller.pasteCel();
-        QVERIFY(pasted != doc::kNoId && pasted != id);
+        QVERIFY(pasted != doc::kNoId && pasted != host);
         const doc::Cel *copy = controller.document().cel(pasted);
-        QVERIFY(copy->properties().model3d);
-        QVERIFY(copy->model() == controller.document().cel(id)->model()); // the model and the joints' settings
-        QCOMPARE(copy->deformer().rest, controller.document().cel(id)->deformer().rest);
+        QCOMPARE(copy->timeLayers().size(), std::size_t(1));
+        const doc::Cel *model = copy->timeLayers()[0].model.get();
+        QVERIFY(model && model->id() != id);
+        QVERIFY(model->model().joints[1].anchor && !model->model().joints[2].anchor);
+        QCOMPARE(model->deformer().rest, controller.document().cel(id)->deformer().rest);
+        QCOMPARE(model->model().sources(), controller.document().cel(id)->model().sources()); // the files shared
     }
 
     void jointSettingsAreAnUndoStep()
     {
         QTemporaryDir dir;
         document::DocumentController controller;
-        QVERIFY(controller.addModelCel(writeArm(dir)));
-        const doc::CelId id = controller.currentCel();
+        const doc::CelId id = addModel(controller, {writeArm(dir)});
         rig3d::JointSettings s;
         s.follow = true;
         QVERIFY(controller.setModelJoint(id, 2, s));
@@ -246,8 +304,7 @@ private slots:
         tools::ToolState state;
         document::DocumentController controller;
         controller.newDocument(800, 600, 24, 20, Qt::white);
-        QVERIFY(controller.addModelCel(writeArm(dir)));
-        const doc::CelId id = controller.currentCel();
+        const doc::CelId id = addModel(controller, {writeArm(dir)});
         canvas::CanvasView canvas(&state, &controller);
         canvas.resize(900, 700);
         canvas.show();
@@ -266,12 +323,12 @@ private slots:
         auto tipNow = [&] { return *gizmo.jointPoint(3); };
         const rig3d::Model &model = *controller.document().cel(id)->model().model();
 
-        // Shift+drag on the tip: IK, a key on the frame, the tip where the pointer went.
+        // A drag on the tip: IK, a key on the frame, the tip where the pointer went.
         controller.setCurrentFrame(3);
         const QPointF tip = tipNow();
         const QPointF root = *gizmo.jointPoint(0);
         const QPointF target = root + (tip - root) * 0.5 + QPointF((tip - root).y() * -0.4, 0);
-        drag(tip, target, Qt::ShiftModifier);
+        drag(tip, target);
         const doc::Cel *cel = controller.document().cel(id);
         QVERIFY(cel->motion().keyAt(doc::Channel::Deform, 3));
         QVERIFY2(QLineF(tipNow(), target).length() < 3,
@@ -280,10 +337,10 @@ private slots:
         QVERIFY(!controller.document().cel(id)->motion().hasKeys(doc::Channel::Deform));
         QVERIFY(QLineF(tipNow(), tip).length() < 0.5);
 
-        // A plain drag on the tip: only its parent turns, pointing it at the pointer.
+        // Shift+drag on the tip: only its parent turns, pointing it at the pointer.
         const QPointF lower = *gizmo.jointPoint(2);
         const QPointF aside = lower + QPointF(QLineF(lower, tip).length(), 0);
-        drag(tip, aside);
+        drag(tip, aside, Qt::ShiftModifier);
         rig3d::Pose pose = rig3d::Pose::fromNumbers(model, controller.document().deformPoseAt(*controller.document().cel(id), 3));
         QVERIFY(std::abs(rig3d::dot(pose.rotations[1], model.nodes[1].rotation)) > 1 - 1e-12); // the upper arm stays
         QVERIFY(std::abs(rig3d::dot(pose.rotations[2], model.nodes[2].rotation)) < 0.99);      // the forearm turned
@@ -308,13 +365,268 @@ private slots:
         QVERIFY(!gizmo.press(QPointF(60, 60), canvas.view()));
     }
 
+    void severalModelsInOneCel()
+    {
+        QTemporaryDir dir;
+        document::DocumentController controller;
+        controller.newDocument(320, 240, 24, 10, kPaper);
+        const QString arm = writeArm(dir);
+        const doc::CelId id = addModel(controller, {arm});
+        auto cel = [&] { return controller.document().cel(id); };
+        canvas::FrameRenderer renderer;
+        rig3d::Pose pose = rig3d::Pose::fromNumbers(*cel()->model().model(), cel()->deformer().rest);
+        pose.rotations[2] = rig3d::Quat::axisAngle({0, 0, 1}, 0.5);
+        pose.camera.distance *= 2; // room for a second one
+        QVERIFY(controller.setDeformKey(id, 2, pose.toNumbers()));
+        renderer.renderAll(controller.document(), 2);
+        const int one = inked(renderer.image());
+        rig3d::JointSettings s;
+        s.anchor = true;
+        QVERIFY(controller.setModelJoint(id, 1, s));
+
+        QString error;
+        QVERIFY2(controller.addModels(id, {writeArm(dir, true)}, &error), qPrintable(error));
+        const rig3d::Model &two = *cel()->model().model();
+        QCOMPARE(two.partCount(), 2);
+        QCOMPARE(two.nodes.size(), std::size_t(10));
+        QCOMPARE(two.joints().size(), std::size_t(8));
+        QCOMPARE(two.morphs.size(), std::size_t(1));
+        QVERIFY(cel()->model().joints[1].anchor && !cel()->model().joints[6].anchor);
+        // The key keeps what it posed and the camera; the new model stands beside the first.
+        rig3d::Pose now = rig3d::Pose::fromNumbers(two, controller.document().deformPoseAt(*cel(), 2));
+        QVERIFY(std::abs(rig3d::dot(now.rotations[2], pose.rotations[2])) > 1 - 1e-12);
+        QCOMPARE(now.camera.distance, pose.camera.distance);
+        QVERIFY(now.placements[1].translation.x > 0.2);
+        renderer.renderAll(controller.document(), 2);
+        QVERIFY2(inked(renderer.image()) > one * 3 / 2, qPrintable(QString("%1 → %2").arg(one).arg(inked(renderer.image()))));
+
+        // Saved and opened: both models, where they stand.
+        now.placements[1].scale = 0.5;
+        now.morphs[0] = 0.25;
+        QVERIFY(controller.setDeformKey(id, 2, now.toNumbers()));
+        const QString path = dir.filePath(QStringLiteral("two.moth"));
+        QVERIFY2(io::saveProject(controller.document(), path, &error), qPrintable(error));
+        std::unique_ptr<doc::Document> loaded = io::loadProject(path, &error);
+        QVERIFY2(loaded, qPrintable(error));
+        const doc::Cel *back = loaded->cel(id);
+        QCOMPARE(back->model().sources().size(), std::size_t(2));
+        QVERIFY(back->model().joints[1].anchor);
+        QCOMPARE(back->deformer().rest, cel()->deformer().rest);
+        QCOMPARE(loaded->deformPoseAt(*back, 2), controller.document().deformPoseAt(*cel(), 2));
+
+        // The first taken out: the second keeps its pose and place.
+        QVERIFY(controller.removeModel(id, 0));
+        QCOMPARE(cel()->model().sources().size(), std::size_t(1));
+        const rig3d::Pose left = rig3d::Pose::fromNumbers(*cel()->model().model(), controller.document().deformPoseAt(*cel(), 2));
+        QCOMPARE(left.placements[0].scale, 0.5);
+        QCOMPARE(left.placements[0].translation.x, now.placements[1].translation.x);
+        QCOMPARE(left.morphs[0], 0.25);
+        QVERIFY(!controller.removeModel(id, 0)); // the last one stays
+        controller.undo();
+        QCOMPARE(cel()->model().sources().size(), std::size_t(2));
+        QCOMPARE(controller.document().deformPoseAt(*cel(), 2), now.toNumbers());
+
+        // A file that is no model changes nothing.
+        QVERIFY(!controller.addModels(id, {dir.filePath(QStringLiteral("missing.glb"))}, &error));
+        QCOMPARE(cel()->model().sources().size(), std::size_t(2));
+        // Several files at once into a new layer.
+        const doc::CelId pair = addModel(controller, {arm, arm});
+        QVERIFY(pair != doc::kNoId && pair != id);
+        QCOMPARE(controller.document().cel(pair)->model().model()->partCount(), 2);
+    }
+
+    void gizmoHandles()
+    {
+        QTemporaryDir dir;
+        tools::ToolState state;
+        document::DocumentController controller;
+        controller.newDocument(800, 600, 24, 20, Qt::white);
+        const doc::CelId id = addModel(controller, {writeArm(dir)});
+        canvas::CanvasView canvas(&state, &controller);
+        canvas.resize(900, 700);
+        canvas.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&canvas));
+        state.setActiveTool(tools::ToolId::Brush);
+        canvas::ModelGizmo &gizmo = canvas.modelGizmo();
+        using Handle = canvas::ModelGizmo::Handle;
+        const QTransform toView = canvas.view().documentToView();
+        auto at = [&](const QPointF &docPoint) { return toView.map(docPoint).toPoint(); };
+        auto drag = [&](QPoint from, QPoint to) {
+            QTest::mousePress(&canvas, Qt::LeftButton, {}, from);
+            for (int k = 1; k <= 12; ++k)
+                QTest::mouseMove(&canvas, from + (to - from) * k / 12);
+            QTest::mouseRelease(&canvas, Qt::LeftButton, {}, to);
+        };
+        auto cel = [&] { return controller.document().cel(id); };
+        auto posed = [&] {
+            return rig3d::Pose::fromNumbers(*cel()->model().model(), controller.document().deformPoseAt(*cel(), 0));
+        };
+        auto handle = [&](Handle h, int axis) { return at(gizmo.handlePoint(h, axis, canvas.view()).value()); };
+        QVERIFY(!gizmo.handlePoint(Handle::Arrow, 0, canvas.view())); // nothing chosen
+
+        // The diamond chooses the model; dragged, the model moves.
+        const QPoint diamond = at(*gizmo.partPoint(0, canvas.view()));
+        drag(diamond, diamond + QPoint(60, 0));
+        QCOMPARE(gizmo.chosenPart(), 0);
+        QVERIFY(posed().placements[0].translation.x > 0.05);
+        controller.undo();
+        QCOMPARE(posed().placements[0].translation.x, 0.0);
+
+        // Its arrows (x and y face the camera) move it along one axis only.
+        const QPoint x = handle(Handle::Arrow, 0);
+        drag(x, x + QPoint(50, 20));
+        QVERIFY(posed().placements[0].translation.x > 0.05);
+        QVERIFY(std::abs(posed().placements[0].translation.y) < 1e-9);
+        controller.undo();
+
+        // The ring across the view turns it round z, counterclockwise with the pointer.
+        const QPoint ring = handle(Handle::Ring, 2);
+        const QPointF tipY = toView.map(gizmo.handlePoint(Handle::Arrow, 1, canvas.view()).value());
+        const QPointF center = tipY + QPointF(0, 80);
+        const QPointF arm = QPointF(ring) - center;
+        const double quarter = rig3d::kPi / 4;
+        const QPointF turned(arm.x() * std::cos(quarter) + arm.y() * std::sin(quarter),
+                             -arm.x() * std::sin(quarter) + arm.y() * std::cos(quarter));
+        drag(ring, (center + turned).toPoint());
+        const rig3d::Quat q = posed().placements[0].rotation;
+        QVERIFY2(std::abs(2 * std::atan2(q.z, q.w) - quarter) < 0.1, qPrintable(QString::number(2 * std::atan2(q.z, q.w))));
+        controller.undo();
+
+        // The square scales it.
+        const QPoint square = handle(Handle::Scale, 0);
+        drag(square, (center + (QPointF(square) - center) * 1.5).toPoint());
+        QVERIFY(std::abs(posed().placements[0].scale - 1.5) < 0.1);
+        controller.undo();
+
+        // The tag says which axes, and changes them.
+        QVERIFY(!gizmo.worldAxes());
+        QTest::mouseClick(&canvas, Qt::LeftButton, {}, handle(Handle::Space, 0));
+        QVERIFY(gizmo.worldAxes());
+
+        // A joint: its arrow moves it by IK along the world's x.
+        const QPoint tip = at(*gizmo.jointPoint(3));
+        QTest::mouseClick(&canvas, Qt::LeftButton, {}, tip);
+        QCOMPARE(gizmo.chosenJoint(), 3);
+        QCOMPARE(gizmo.chosenPart(), -1);
+        QVERIFY(!gizmo.handlePoint(Handle::Scale, 0, canvas.view()));
+        const QPointF before = *gizmo.jointPoint(3);
+        const QPoint down = handle(Handle::Arrow, 1);
+        drag(down, down + QPoint(0, 60));
+        const QPointF after = *gizmo.jointPoint(3);
+        QVERIFY(after.y() > before.y() + 20);
+        QVERIFY(std::abs(posed().placements[0].translation.y) < 1e-9); // the bones moved, not the model
+        controller.undo();
+
+        // Out of sight while a joint is dragged by itself, there while one of its handles is.
+        const QPoint joint = at(*gizmo.jointPoint(3));
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, joint);
+        QVERIFY(gizmo.gizmoShown()); // not yet moved
+        QTest::mouseMove(&canvas, joint + QPoint(40, 30));
+        QVERIFY(!gizmo.gizmoShown());
+        QTest::mouseRelease(&canvas, Qt::LeftButton, {}, joint + QPoint(40, 30));
+        QVERIFY(gizmo.gizmoShown());
+        const QPoint grip = handle(Handle::Arrow, 0);
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, grip);
+        QTest::mouseMove(&canvas, grip + QPoint(30, 0));
+        QVERIFY(gizmo.gizmoShown());
+        QTest::mouseRelease(&canvas, Qt::LeftButton, {}, grip + QPoint(30, 0));
+        controller.undo();
+        controller.undo();
+
+        // A ring of a joint turns that bone alone.
+        QTest::mouseClick(&canvas, Qt::LeftButton, {}, at(*gizmo.jointPoint(1)));
+        const rig3d::Pose rest = posed();
+        const QPoint bend = handle(Handle::Ring, 2);
+        drag(bend, bend + QPoint(30, 30));
+        QVERIFY(std::abs(rig3d::dot(posed().rotations[1], rest.rotations[1])) < 1 - 1e-4);
+        QCOMPARE(posed().rotations[2], rest.rotations[2]);
+
+        // A click on nothing lets go, even one that shakes a little (a pen's), and leaves no key.
+        const bool keys = cel()->motion().hasKeys(doc::Channel::Deform);
+        const doc::CelMotion motion = cel()->motion();
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, QPoint(20, 20));
+        QTest::mouseMove(&canvas, QPoint(22, 21));
+        QTest::mouseRelease(&canvas, Qt::LeftButton, {}, QPoint(22, 21));
+        QCOMPARE(gizmo.chosenJoint(), -1);
+        QVERIFY(!gizmo.handlePoint(Handle::Arrow, 0, canvas.view()));
+        QCOMPARE(cel()->motion().hasKeys(doc::Channel::Deform), keys);
+        QVERIFY(cel()->motion() == motion);
+        // The same with a tool that moves cels, whose press it is.
+        QTest::mouseClick(&canvas, Qt::LeftButton, {}, at(*gizmo.jointPoint(2)));
+        QCOMPARE(gizmo.chosenJoint(), 2);
+        state.setActiveTool(tools::ToolId::Move);
+        QTest::mouseClick(&canvas, Qt::LeftButton, {}, QPoint(20, 20));
+        QCOMPARE(gizmo.chosenJoint(), -1);
+    }
+
+    // The row of a 3D layer's pose keys in the timeline: clicked, the cel stays current (the keys' cel is not one of
+    // the document's), and its layer is the one chosen.
+    void poseRowInTheTimeline()
+    {
+        QTemporaryDir dir;
+        document::DocumentController controller;
+        controller.setSceneLength(30);
+        const doc::CelId id = addModel(controller, {writeArm(dir)});
+        const doc::CelId host = controller.currentCel();
+        QVERIFY(controller.setDeformKey(id, 2, controller.document().cel(id)->deformer().rest));
+        ui::TimelineView view(&controller);
+        view.resize(700, 200);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QCOMPARE(view.rowCount(), 3); // the cel, the 3D layer, its pose
+        for (int y = 30; y < 150; y += 8)
+            for (int x : {60, 330}) {
+                QTest::mouseClick(view.viewport(), Qt::LeftButton, {}, QPoint(x, y));
+                QCOMPARE(controller.currentCel(), host);
+            }
+        controller.setCurrentCel(id);
+        QCOMPARE(controller.currentCel(), host);
+        QCOMPARE(controller.currentModelCel(), id);
+    }
+
+    // Posing or turning the camera on a frame with no key makes one: Undo takes back that drag, and nothing before it.
+    void undoOnAFrameWithNoKey()
+    {
+        QTemporaryDir dir;
+        tools::ToolState state;
+        document::DocumentController controller;
+        controller.newDocument(800, 600, 24, 20, Qt::white);
+        const doc::CelId id = addModel(controller, {writeArm(dir)});
+        canvas::CanvasView canvas(&state, &controller);
+        canvas.resize(900, 700);
+        canvas.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&canvas));
+        state.setActiveTool(tools::ToolId::Brush);
+        auto drag = [&](QPoint from, QPoint to, Qt::KeyboardModifiers modifiers = {}) {
+            QTest::mousePress(&canvas, Qt::LeftButton, modifiers, from);
+            for (int k = 1; k <= 6; ++k)
+                QTest::mouseMove(&canvas, from + (to - from) * k / 6);
+            QTest::mouseRelease(&canvas, Qt::LeftButton, modifiers, to);
+        };
+        auto cel = [&] { return controller.document().cel(id); };
+        drag({100, 100}, {200, 110}); // orbit: the first key
+        const std::vector<double> first = controller.document().deformPoseAt(*cel(), 0);
+        controller.setCurrentFrame(5);
+        drag({100, 300}, {100, 220}, Qt::ControlModifier); // dolly
+        const std::vector<double> near = controller.document().deformPoseAt(*cel(), 5);
+        drag({100, 100}, {160, 100}); // and orbit
+        QCOMPARE(cel()->motion().keys(doc::Channel::Deform).size(), std::size_t(2));
+        QVERIFY(!cel()->motion().hasTemporary());
+        controller.undo();
+        QCOMPARE(controller.document().deformPoseAt(*cel(), 5), near);
+        controller.undo();
+        QVERIFY(cel());
+        QCOMPARE(cel()->motion().keys(doc::Channel::Deform).size(), std::size_t(1));
+        QCOMPARE(controller.document().deformPoseAt(*cel(), 5), first);
+    }
+
     void doubleClickAsksForSettings()
     {
         QTemporaryDir dir;
         tools::ToolState state;
         document::DocumentController controller;
         controller.newDocument(800, 600, 24, 20, Qt::white);
-        QVERIFY(controller.addModelCel(writeArm(dir)));
+        QVERIFY(addModel(controller, {writeArm(dir)}) != doc::kNoId);
         canvas::CanvasView canvas(&state, &controller);
         canvas.resize(900, 700);
         canvas.show();
@@ -328,7 +640,7 @@ private slots:
         QCOMPARE(asked.count(), 1);
         QCOMPARE(asked.front().at(1).toInt(), 2);
         // In rig mode a joint is chosen, not moved: no key.
-        QVERIFY(!controller.document().cel(controller.currentCel())->motion().hasKeys(doc::Channel::Deform));
+        QVERIFY(!controller.document().cel(controller.currentModelCel())->motion().hasKeys(doc::Channel::Deform));
     }
 };
 

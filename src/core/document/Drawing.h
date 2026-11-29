@@ -37,7 +37,9 @@ struct LayerProperties
 // cannot be drawn on: its image stays empty, its look comes from
 // LayerProperties::perspective), or a vector layer: pixels too, but made from the strokes it keeps
 // (Layer::strokes), which the brush and the eraser add to, and the bucket as shapes of colour.
-enum class LayerKind { Raster, Perspective, Vector };
+// Model: a 3D layer, a time layer with no pixels of its own: it shows the models of its cel's TimeLayer::model, posed on
+// the frame.
+enum class LayerKind { Raster, Perspective, Vector, Model };
 
 // One layer of a drawing, stacked with the drawing's other layers.
 struct Layer

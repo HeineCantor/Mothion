@@ -9,6 +9,7 @@
 #include <vector>
 
 class QCheckBox;
+class QMenu;
 class QComboBox;
 class QDoubleSpinBox;
 class QSlider;
@@ -43,7 +44,7 @@ private:
     QComboBox *m_shape = nullptr;
 };
 
-// The blend shapes of a 3D model cel (its model's morph targets), a slider each: their weights in the pose on the current
+// The blend shapes of a 3D layer (its model's morph targets), a slider each: their weights in the pose on the current
 // frame. A slider moved goes into the cel's Deform key on the frame by the rules of its keys, as a drag of its bones does;
 // one undo step for each move.
 class BlendShapesDialog : public QDialog
@@ -62,5 +63,8 @@ private:
     std::vector<QSlider *> m_sliders;
     std::optional<doc::CelMotion> m_before; // while a slider moves: the motion it began with
 };
+
+// What a 3D layer's menu has (by its cel, doc::TimeLayer::model): its blend shapes, more models in it and one out of it.
+void addModelLayerActions(QMenu &menu, document::DocumentController *document, doc::CelId modelCel, QWidget *parent);
 
 } // namespace mothion::ui

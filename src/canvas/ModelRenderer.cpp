@@ -24,19 +24,19 @@ namespace {
 
 bool g_usedOpenGL = false;
 
-// The textures of a model decoded, for the CPU: kept while the model is (by the source's address and a weak pointer to
+// The textures of a model decoded, for the CPU: kept while the model is (by the model's address and a weak pointer to
 // know it is still the same one).
 struct DecodedTextures
 {
-    std::weak_ptr<const doc::ModelSource> source;
+    std::weak_ptr<const rig3d::Model> source;
     std::vector<rig3d::TexturePixels> textures;
     std::vector<QImage> images; // the same, for OpenGL
 };
 
 std::mutex g_texturesLock;
-std::map<const doc::ModelSource *, DecodedTextures> g_textures;
+std::map<const rig3d::Model *, DecodedTextures> g_textures;
 
-const DecodedTextures &texturesOf(const std::shared_ptr<const doc::ModelSource> &source)
+const DecodedTextures &texturesOf(const std::shared_ptr<const rig3d::Model> &source)
 {
     std::lock_guard lock(g_texturesLock);
     // Those of models that are gone are forgotten.
@@ -47,7 +47,7 @@ const DecodedTextures &texturesOf(const std::shared_ptr<const doc::ModelSource> 
         return d;
     d = {};
     d.source = source;
-    for (const rig3d::Image &image : source->model->images) {
+    for (const rig3d::Image &image : source->images) {
         QImage decoded = QImage::fromData(image.bytes.data(), int(image.bytes.size()));
         rig3d::TexturePixels t;
         if (!decoded.isNull()) {
@@ -70,7 +70,7 @@ QImage renderSoftware(const doc::ModelRig &rig, const rig3d::Pose &pose, const s
                       const rig3d::Projection &projection, QSize size)
 {
     std::vector<std::uint32_t> pixels;
-    rig3d::rasterize(*rig.model(), meshes, projection, pose.camera.eye(), texturesOf(rig.source).textures, size.width(),
+    rig3d::rasterize(*rig.model(), meshes, projection, pose.camera.eye(), texturesOf(rig.sharedModel()).textures, size.width(),
                      size.height(), pixels);
     QImage out(size, QImage::Format_ARGB32_Premultiplied);
     for (int y = 0; y < size.height(); ++y)
@@ -202,7 +202,7 @@ public:
         m_program.setUniformValue("eye", QVector3D(float(eye.x), float(eye.y), float(eye.z)));
         m_program.setUniformValue("texture0", 0);
         const rig3d::Model &model = *rig.model();
-        const DecodedTextures &decoded = texturesOf(rig.source);
+        const DecodedTextures &decoded = texturesOf(rig.sharedModel());
         // The opaque first, then those that are see-through over them (without hiding what is behind).
         for (bool blendPass : {false, true}) {
             if (blendPass) {
@@ -219,7 +219,7 @@ public:
                     glDisable(GL_CULL_FACE);
                 else
                     glEnable(GL_CULL_FACE);
-                QOpenGLTexture *texture = material.texture >= 0 ? textureFor(rig.source, decoded, material.texture) : nullptr;
+                QOpenGLTexture *texture = material.texture >= 0 ? textureFor(rig.sharedModel(), decoded, material.texture) : nullptr;
                 m_program.setUniformValue("baseColor", QVector4D(material.baseColor[0], material.baseColor[1],
                                                                  material.baseColor[2], material.baseColor[3]));
                 m_program.setUniformValue("textured", texture != nullptr && !prim.uvs.empty());
@@ -271,7 +271,7 @@ private:
         QOpenGLBuffer::release(QOpenGLBuffer::VertexBuffer);
     }
 
-    QOpenGLTexture *textureFor(const std::shared_ptr<const doc::ModelSource> &source, const DecodedTextures &decoded, int index)
+    QOpenGLTexture *textureFor(const std::shared_ptr<const rig3d::Model> &source, const DecodedTextures &decoded, int index)
     {
         if (index < 0 || std::size_t(index) >= decoded.images.size() || decoded.images[std::size_t(index)].isNull())
             return nullptr;
@@ -289,8 +289,8 @@ private:
 
     struct TextureKey
     {
-        std::pair<const doc::ModelSource *, int> first;
-        std::weak_ptr<const doc::ModelSource> second;
+        std::pair<const rig3d::Model *, int> first;
+        std::weak_ptr<const rig3d::Model> second;
         bool operator<(const TextureKey &o) const { return first < o.first; }
     };
 
@@ -312,7 +312,7 @@ QImage renderModel(const doc::ModelRig &rig, const std::vector<double> &numbers,
     const rig3d::Model &model = *rig.model();
     const rig3d::Pose pose = rig3d::Pose::fromNumbers(model, numbers);
     const std::vector<rig3d::PosedPrimitive> meshes = rig3d::posedMeshes(model, pose);
-    const rig3d::Projection projection = rig3d::projectionOf(model, pose.camera, size.width(), size.height());
+    const rig3d::Projection projection = rig3d::projectionOf(model, pose, size.width(), size.height());
     const bool gui = QCoreApplication::instance() && QThread::currentThread() == QCoreApplication::instance()->thread();
     if (gui && qEnvironmentVariableIntValue("MOTHION_SOFTWARE_3D") == 0)
         if (GlRenderer *gl = GlRenderer::instance()) {

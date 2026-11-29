@@ -24,16 +24,48 @@ int Document::indexOf(CelId id) const
     return it == m_cels.end() ? -1 : int(it - m_cels.begin());
 }
 
+std::vector<Cel *> Document::layerCels() const
+{
+    std::vector<Cel *> out;
+    for (const auto &c : m_cels)
+        for (const TimeLayer &t : c->timeLayers())
+            if (t.model)
+                out.push_back(t.model.get());
+    return out;
+}
+
+int Document::rowIndexOf(CelId id) const
+{
+    if (const int i = indexOf(id); i >= 0)
+        return i;
+    const std::vector<Cel *> layers = layerCels();
+    for (std::size_t k = 0; k < layers.size(); ++k)
+        if (layers[k]->id() == id)
+            return celCount() + int(k);
+    return -1;
+}
+
+const Cel *Document::layerCelHost(CelId id, LayerId *layer) const
+{
+    for (const auto &c : m_cels)
+        for (const TimeLayer &t : c->timeLayers())
+            if (t.model && t.model->id() == id) {
+                if (layer)
+                    *layer = t.id;
+                return c.get();
+            }
+    return nullptr;
+}
+
 Cel *Document::cel(CelId id)
 {
-    const int i = indexOf(id);
-    return i < 0 ? nullptr : m_cels[std::size_t(i)].get();
+    const int i = rowIndexOf(id);
+    return i < 0 ? nullptr : &celAt(i);
 }
 
 const Cel *Document::cel(CelId id) const
 {
-    const int i = indexOf(id);
-    return i < 0 ? nullptr : m_cels[std::size_t(i)].get();
+    return const_cast<Document *>(this)->cel(id);
 }
 
 Cel &Document::insertCel(int index, std::unique_ptr<Cel> cel)
@@ -487,6 +519,9 @@ void Document::restoreIdCounters(CelId nextCel, DrawingId nextDrawing, LayerId n
     LayerId layerFloor = 1;
     for (const auto &l : m_cels) {
         celFloor = std::max(celFloor, l->id() + 1);
+        for (const TimeLayer &t : l->timeLayers())
+            if (t.model)
+                celFloor = std::max(celFloor, t.model->id() + 1);
         for (const auto &[id, drawing] : l->drawings()) {
             drawingFloor = std::max(drawingFloor, id + 1);
             for (const Layer &layer : drawing.layers)

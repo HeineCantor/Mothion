@@ -100,12 +100,15 @@ const char *const kSchema[] = {
     // ... and where it is in each other drawing of the cel.
     "create table time_layer_places (layer integer not null references time_layers(layer),"
     " drawing integer not null references drawings(id), position integer not null, primary key (layer, drawing))",
-    // Format 22: the 3D model cels: the model's file (its name and its bytes, whole) and the settings of its nodes, as
-    // JSON (their poses are the keys of their motion's Deform channel).
-    "create table model_cels (cel integer primary key references cels(id), file_name text not null, model blob not null, "
-    "joints text not null)",
     // Format 24: the trajectory a cel turns with.
     "create table turning_cels (cel integer primary key references cels(id), trajectory integer not null)",
+    // Format 26: the 3D layers (time layers of the kind "model"): the id of each one's cel, the settings of the nodes of
+    // its models as JSON, the keys of their pose, and their files (names and bytes, whole), in order. (Formats 22 to 25
+    // had 3D model cels instead: "model_cels" and "added_models", read as cels with a 3D layer.)
+    "create table model_layers (layer integer primary key references time_layers(layer), cel_id integer not null, "
+    "joints text not null, motion text not null)",
+    "create table model_layer_files (layer integer not null references model_layers(layer), position integer not null, "
+    "file_name text not null, model blob not null, primary key (layer, position))",
 };
 
 // Stored by name, so reordering the enum cannot change old files.
@@ -807,7 +810,7 @@ bool writeDocument(QSqlDatabase &db, const doc::Document &d, QString &failure)
         return false;
     }
 
-    QSqlQuery cel(db), drawing(db), layer(db), exposure(db), tile(db), mask(db), maskTile(db), clipped(db), trajectory(db), trajectoryParent(db), vectorStrokes(db), mouthChart(db), deformer(db), deformerPart(db), timeLayer(db), timePlace(db), modelCel(db), turning(db);
+    QSqlQuery cel(db), drawing(db), layer(db), exposure(db), tile(db), mask(db), maskTile(db), clipped(db), trajectory(db), trajectoryParent(db), vectorStrokes(db), mouthChart(db), deformer(db), deformerPart(db), timeLayer(db), timePlace(db), modelLayer(db), modelFile(db), turning(db);
     turning.prepare(QStringLiteral("insert into turning_cels values (?, ?)"));
     timeLayer.prepare(QStringLiteral("insert into time_layers values (?, ?, ?, ?, ?)"));
     timePlace.prepare(QStringLiteral("insert into time_layer_places values (?, ?, ?)"));
@@ -824,7 +827,8 @@ bool writeDocument(QSqlDatabase &db, const doc::Document &d, QString &failure)
     mouthChart.prepare(QStringLiteral("insert into mouth_charts values (?)"));
     deformer.prepare(QStringLiteral("insert into deformer_cels values (?, ?, ?)"));
     deformerPart.prepare(QStringLiteral("insert into deformer_parts values (?, ?)"));
-    modelCel.prepare(QStringLiteral("insert into model_cels values (?, ?, ?, ?)"));
+    modelLayer.prepare(QStringLiteral("insert into model_layers values (?, ?, ?, ?)"));
+    modelFile.prepare(QStringLiteral("insert into model_layer_files values (?, ?, ?, ?)"));
     vectorStrokes.prepare(QStringLiteral("insert into vector_strokes values (?, ?)"));
     auto exec = [&](QSqlQuery &query, std::initializer_list<QVariant> values) {
         for (const QVariant &v : values)
@@ -850,13 +854,6 @@ bool writeDocument(QSqlDatabase &db, const doc::Document &d, QString &failure)
         if (p.deformer != doc::DeformerKind::None
             && !exec(deformer, {idValue(l.id()), QString::fromLatin1(deformerKindName(p.deformer)), deformerToJson(l.deformer())}))
             return false;
-        if (p.model3d && l.model().source) {
-            const auto &source = *l.model().source;
-            if (!exec(modelCel, {idValue(l.id()), QString::fromStdString(source.fileName),
-                                 QByteArray(reinterpret_cast<const char *>(source.bytes.data()), qsizetype(source.bytes.size())),
-                                 jointsToJson(l.model().joints)}))
-                return false;
-        }
         if (p.parent != doc::kNoId && !exec(trajectoryParent, {idValue(l.id()), idValue(p.parent)}))
             return false;
         if (p.parent != doc::kNoId && p.parentPart >= 0 && !exec(deformerPart, {idValue(l.id()), p.parentPart}))
@@ -878,6 +875,19 @@ bool writeDocument(QSqlDatabase &db, const doc::Document &d, QString &failure)
                     if (!exec(timeLayer, {idValue(ly.id), idValue(l.id()), order,
                                           t->parent == doc::kNoId ? QVariant() : idValue(t->parent), t->parentPart}))
                         return false;
+                    if (t->model) {
+                        const doc::ModelRig &rig = t->model->model();
+                        if (!exec(modelLayer, {idValue(ly.id), idValue(t->model->id()), jointsToJson(rig.joints),
+                                               motionToJson(t->model->motion())}))
+                            return false;
+                        for (std::size_t k = 0; k < rig.sources().size(); ++k) {
+                            const doc::ModelSource &source = *rig.sources()[k];
+                            const QByteArray bytes(reinterpret_cast<const char *>(source.bytes.data()),
+                                                   qsizetype(source.bytes.size()));
+                            if (!exec(modelFile, {idValue(ly.id), int(k), QString::fromStdString(source.fileName), bytes}))
+                                return false;
+                        }
+                    }
                 }
                 const doc::LayerProperties &lp = ly.properties;
                 const bool perspective = ly.kind == doc::LayerKind::Perspective;
@@ -885,6 +895,7 @@ bool writeDocument(QSqlDatabase &db, const doc::Document &d, QString &failure)
                                   lp.visible, lp.locked, double(lp.opacity), blendName(lp.blend),
                                   perspective ? QStringLiteral("perspective")
                                   : ly.kind == doc::LayerKind::Vector ? QStringLiteral("vector")
+                                  : ly.kind == doc::LayerKind::Model  ? QStringLiteral("model")
                                                                       : QStringLiteral("raster"),
                                   perspective ? gridToJson(lp.perspective) : QStringLiteral("")}))
                     return false;
@@ -1123,6 +1134,8 @@ std::unique_ptr<doc::Document> readDocument(QSqlDatabase &db, QString &failure)
                 p.perspective = gridFromJson(q.value(8).toString());
             } else if (kinds && q.value(7).toString() == QLatin1String("vector")) {
                 kind = doc::LayerKind::Vector;
+            } else if (kinds && q.value(7).toString() == QLatin1String("model")) {
+                kind = doc::LayerKind::Model;
             }
             layers[id] = &it->second->layers.emplace_back(doc::Layer{id, std::move(p), {}, kind, std::nullopt, {}});
         }
@@ -1217,25 +1230,38 @@ std::unique_ptr<doc::Document> readDocument(QSqlDatabase &db, QString &failure)
             }
     }
 
-    // (Format 22; files saved by the branch the 3D model cels were made on have them as format 21.)
-    if (version >= 21 && q.exec(QStringLiteral("select cel, file_name, model, joints from model_cels"))) {
-        while (q.next())
-            if (doc::Cel *cel = d->cel(idFrom(q.value(0)))) {
-                doc::CelProperties properties = cel->properties();
-                properties.model3d = true;
-                cel->setProperties(std::move(properties));
-                const QByteArray bytes = q.value(2).toByteArray();
-                doc::ModelRig rig;
-                // A model that cannot be read any more stays a model cel that shows nothing (its keys are kept).
-                rig.source = doc::makeModelSource(q.value(1).toString().toStdString(),
-                                                  std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
-                if (const auto *model = rig.model())
-                    rig.joints = jointsFromJson(q.value(3).toString(), model->nodes.size());
-                doc::Deformer rest;
-                rest.rest = doc::modelRestPose(rig);
-                cel->setDeformer(std::move(rest));
-                cel->setModel(std::move(rig));
-            }
+    // The files of 3D models: `table` has them in rows (file_name, model) for `owner`, in order.
+    auto modelFiles = [&db](const QString &table, const QString &column, const QVariant &owner,
+                            std::vector<std::shared_ptr<const doc::ModelSource>> &sources) {
+        QSqlQuery files(db);
+        files.prepare(QStringLiteral("select file_name, model from %1 where %2 = ? order by position").arg(table, column));
+        files.addBindValue(owner);
+        if (!files.exec())
+            return;
+        while (files.next()) {
+            const QByteArray data = files.value(1).toByteArray();
+            auto source = doc::makeModelSource(files.value(0).toString().toStdString(),
+                                               std::vector<std::uint8_t>(data.begin(), data.end()));
+            if (!source)
+                break; // those before it are kept
+            sources.push_back(std::move(source));
+        }
+    };
+    // Formats 22 to 25 (and 21 on the branch they were made on): 3D model cels, made into cels with a 3D layer below.
+    std::vector<std::pair<doc::CelId, doc::ModelRig>> modelCels;
+    if (version >= 21 && version <= 25 && q.exec(QStringLiteral("select cel, file_name, model, joints from model_cels"))) {
+        while (q.next()) {
+            const QByteArray bytes = q.value(2).toByteArray();
+            std::vector<std::shared_ptr<const doc::ModelSource>> sources{doc::makeModelSource(
+                q.value(1).toString().toStdString(), std::vector<std::uint8_t>(bytes.begin(), bytes.end()))};
+            if (version >= 25 && sources.front())
+                modelFiles(QStringLiteral("added_models"), QStringLiteral("cel"), q.value(0), sources);
+            doc::ModelRig rig;
+            rig.setSources(std::move(sources));
+            if (const auto *model = rig.model())
+                rig.joints = jointsFromJson(q.value(3).toString(), model->nodes.size());
+            modelCels.emplace_back(idFrom(q.value(0)), std::move(rig));
+        }
     }
 
     // (A file of format 20 made before the table was may lack it.)
@@ -1402,7 +1428,7 @@ std::unique_ptr<doc::Document> readDocument(QSqlDatabase &db, QString &failure)
                 continue;
             it->second->time = true;
             std::vector<doc::TimeLayer> times = cel->timeLayers();
-            times.push_back({id, q.value(2).isNull() ? doc::kNoId : idFrom(q.value(2)), std::max(-1, q.value(3).toInt())});
+            times.push_back({id, q.value(2).isNull() ? doc::kNoId : idFrom(q.value(2)), std::max(-1, q.value(3).toInt()), nullptr});
             cel->setTimeLayers(std::move(times));
         }
         // Its copies in the other drawings, each where it was (low places first, so that each lands where it was).
@@ -1422,7 +1448,72 @@ std::unique_ptr<doc::Document> readDocument(QSqlDatabase &db, QString &failure)
         }
     }
 
+    if (version >= 26 && q.exec(QStringLiteral("select layer, cel_id, joints, motion from model_layers"))) {
+        while (q.next()) {
+            const doc::LayerId id = idFrom(q.value(0));
+            std::vector<std::shared_ptr<const doc::ModelSource>> sources;
+            modelFiles(QStringLiteral("model_layer_files"), QStringLiteral("layer"), q.value(0), sources);
+            for (int i = 0; i < d->celCount(); ++i) {
+                doc::Cel &cel = d->celAt(i);
+                std::vector<doc::TimeLayer> times = cel.timeLayers();
+                for (doc::TimeLayer &t : times) {
+                    if (t.id != id)
+                        continue;
+                    const doc::Layer *copy = layers.count(id) ? layers.at(id) : nullptr;
+                    doc::CelProperties properties{copy ? copy->properties.name : std::string()};
+                    properties.model3d = true;
+                    t.model = std::make_shared<doc::Cel>(idFrom(q.value(1)), std::move(properties));
+                    doc::ModelRig rig;
+                    rig.setSources(sources);
+                    if (const auto *model = rig.model())
+                        rig.joints = jointsFromJson(q.value(2).toString(), model->nodes.size());
+                    doc::Deformer rest;
+                    rest.rest = doc::modelRestPose(rig);
+                    t.model->setDeformer(std::move(rest));
+                    t.model->setModel(std::move(rig));
+                    t.model->setMotion(motionFromJson(q.value(3).toString()));
+                    cel.setTimeLayers(times);
+                    break;
+                }
+            }
+        }
+    }
+
     d->restoreIdCounters(nextCel, nextDrawing, nextLayer);
+    // A 3D model cel of an older format: a cel of one drawing for the whole scene, with a 3D layer that has its models and
+    // the keys of their pose. The cel keeps its other keys.
+    for (auto &[celId, rig] : modelCels) {
+        doc::Cel *cel = d->cel(celId);
+        if (!cel)
+            continue;
+        doc::CelProperties properties{cel->properties().name};
+        properties.model3d = true;
+        auto model = std::make_shared<doc::Cel>(d->allocateCelId(), std::move(properties));
+        doc::Deformer rest;
+        rest.rest = doc::modelRestPose(rig);
+        doc::CelMotion host = cel->motion(), pose;
+        for (const doc::CelKey &key : cel->motion().keys(doc::Channel::Deform)) {
+            doc::CelPose p = key.pose;
+            // (A key from before format 25 does not say where the model stands: as at rest.)
+            if (p.deform.size() < rest.rest.size())
+                p.deform.insert(p.deform.end(), rest.rest.begin() + std::ptrdiff_t(p.deform.size()), rest.rest.end());
+            pose.setKey(doc::Channel::Deform, key.frame, p, key.easing);
+            host.removeKey(doc::Channel::Deform, key.frame);
+        }
+        model->setDeformer(std::move(rest));
+        model->setModel(std::move(rig));
+        model->setMotion(std::move(pose));
+        cel->setMotion(std::move(host));
+        doc::Layer layer{d->allocateLayerId(), {cel->properties().name}, {}, doc::LayerKind::Model, std::nullopt, {}};
+        layer.time = true;
+        const doc::LayerId layerId = layer.id;
+        const doc::DrawingId drawing = d->allocateDrawingId();
+        cel->addDrawing(doc::Drawing{drawing, "1", {std::move(layer)}});
+        cel->timing().setExposure(0, d->frameCount(), drawing);
+        std::vector<doc::TimeLayer> times = cel->timeLayers();
+        times.push_back({layerId, doc::kNoId, -1, std::move(model)});
+        cel->setTimeLayers(std::move(times));
+    }
     for (auto &[id, layer] : v1Layers)
         layer->id = d->allocateLayerId();
     return d;

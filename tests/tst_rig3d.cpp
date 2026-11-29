@@ -76,6 +76,37 @@ private slots:
     void aimSharesAmongFollowers();
     void twistKeepsLimit();
     void rasterDrawsModel();
+
+    // A body: root, pelvis, chest; two arms (shoulder, elbow, hand, two fingers of two bones) and a neck with a head.
+    void limbsStopWhereTheBodyForks()
+    {
+        Model m;
+        auto add = [&](int parent) {
+            const int n = int(m.nodes.size());
+            Node node;
+            node.parent = parent;
+            m.nodes.push_back(node);
+            m.order.push_back(n);
+            if (parent >= 0)
+                m.nodes[std::size_t(parent)].children.push_back(n);
+            return n;
+        };
+        const int root = add(-1), pelvis = add(root), chest = add(pelvis);
+        add(add(pelvis)); // a leg
+        const int neck = add(chest);
+        add(neck);
+        const int shoulder = add(chest), elbow = add(shoulder), wrist = add(elbow);
+        add(shoulder); // a twist helper: no fork
+        const int finger = add(wrist);
+        add(finger);
+        add(add(wrist));
+        add(add(chest)); // the other arm
+        const Rig rig = Rig::make(m, {});
+        QCOMPARE(limbChain(m, rig, wrist), (std::vector<int>{elbow, shoulder}));
+        QCOMPARE(limbChain(m, rig, add(finger)), (std::vector<int>{finger})); // stops at the hand
+        QCOMPARE(limbChain(m, rig, shoulder), (std::vector<int>{chest}));     // the parent always
+        QCOMPARE(ikChain(m, rig, wrist), (std::vector<int>{elbow, shoulder, chest, pelvis, root}));
+    }
 };
 
 void TestRig3d::readsGltf()
@@ -191,7 +222,7 @@ void TestRig3d::poseNumbersRoundTrip()
     pose.morphs[0] = 0.25;
     pose.camera.yaw = 30;
     const std::vector<double> n = pose.toNumbers();
-    QCOMPARE(n.size(), std::size_t(kCameraNumbers + 5 * kNodeNumbers + 1));
+    QCOMPARE(n.size(), std::size_t(kCameraNumbers + 5 * kNodeNumbers + 1 + kPlacementNumbers));
     const Pose back = Pose::fromNumbers(m, n);
     QVERIFY(angleBetween(back.rotations[2], pose.rotations[2]) < 1e-12);
     QCOMPARE(back.translations[0], (Vec3{1, 2, 3}));

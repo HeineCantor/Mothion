@@ -85,8 +85,13 @@ public:
 
     // Cels from bottom (index 0) to top.
     int celCount() const { return int(m_cels.size()); }
-    Cel &celAt(int index) { return *m_cels[std::size_t(index)]; }
-    const Cel &celAt(int index) const { return *m_cels[std::size_t(index)]; }
+    // The cels of the document, bottom first. Past them (celCount() and up) the cels of the 3D layers (TimeLayer::model),
+    // which are not cels of the document: rowIndexOf() gives such an index to what lists keys by cel (the Timeline).
+    Cel &celAt(int index) { return index < celCount() ? *m_cels[std::size_t(index)] : *layerCels()[std::size_t(index - celCount())]; }
+    const Cel &celAt(int index) const { return const_cast<Document *>(this)->celAt(index); }
+    int rowIndexOf(CelId id) const; // indexOf(), or such an index for a 3D layer's cel
+    // The cel a 3D layer's cel is in, and in `layer` which of its layers; nullptr if `id` is no 3D layer's cel.
+    const Cel *layerCelHost(CelId id, LayerId *layer = nullptr) const;
     int indexOf(CelId id) const; // -1 if absent
     Cel *cel(CelId id);
     const Cel *cel(CelId id) const;
@@ -168,6 +173,7 @@ public:
     const Layer *layer(CelId cel, DrawingId drawing, LayerId layer) const;
 
 private:
+    std::vector<Cel *> layerCels() const;
     std::optional<std::pair<double, double>> centreOfMass(const Drawing &drawing) const;
     mutable std::optional<std::map<DrawingId, std::optional<std::pair<double, double>>>> m_heldCentres;
     int m_width;

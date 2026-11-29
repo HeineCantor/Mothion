@@ -556,21 +556,31 @@ const doc::Drawing *FrameRenderer::drawingOf(const doc::Document &doc, const doc
 const doc::Drawing *FrameRenderer::timeMoved(const doc::Document &doc, const doc::Cel &cel, const doc::Drawing &drawing,
                                              int frame) const
 {
-    if (cel.timeLayers().empty() || cel.id() == m_asDrawn)
+    const bool models = std::any_of(cel.timeLayers().begin(), cel.timeLayers().end(),
+                                    [](const doc::TimeLayer &t) { return t.model != nullptr; });
+    if (cel.timeLayers().empty() || (cel.id() == m_asDrawn && !models))
         return &drawing;
     std::vector<Moved::How> hows;
     for (const doc::TimeLayer &t : cel.timeLayers()) {
-        if (t.parent == doc::kNoId || !drawing.layer(t.id))
+        if ((t.parent == doc::kNoId && !t.model) || !drawing.layer(t.id))
             continue;
         const doc::Cel own = doc::Document::timeLayerAsCel(cel, t);
-        Moved::How how{t.id, doc.followMatrix(own, frame)};
-        const doc::Cel *deformer = cel.id() == m_undeformed ? nullptr : doc.followedDeformer(own);
+        const bool still = cel.id() == m_asDrawn; // shown as drawn: not moved (a 3D layer is still drawn)
+        Moved::How how;
+        how.layer = t.id;
+        how.matrix = still ? doc::Matrix2x3{} : doc.followMatrix(own, frame);
+        if (t.model && !t.model->model().isEmpty()) {
+            how.rig = t.model->model();
+            how.modelPose = doc.deformPoseAt(*t.model, frame);
+            how.modelCel = t.model->id();
+        }
+        const doc::Cel *deformer = still || cel.id() == m_undeformed ? nullptr : doc.followedDeformer(own);
         if (deformer && !deformer->deformer().isEmpty()) {
             how.kind = deformer->properties().deformer;
             how.deformer = deformer->deformer();
             how.pose = doc.deformPoseAt(*deformer, frame);
         }
-        if (!how.matrix.isIdentity() || how.kind != doc::DeformerKind::None)
+        if (!how.matrix.isIdentity() || how.kind != doc::DeformerKind::None || how.modelCel != doc::kNoId)
             hows.push_back(std::move(how));
     }
     if (hows.empty())
@@ -599,6 +609,16 @@ const doc::Drawing *FrameRenderer::timeMoved(const doc::Document &doc, const doc
         doc::Layer *layer = moved.result.layer(how.layer);
         if (!layer)
             continue;
+        if (how.modelCel != doc::kNoId) { // a 3D layer: its models drawn on the page
+            layer->image = doc::TiledImage();
+            if (const doc::Cel *own = doc.cel(how.modelCel))
+                if (const Deformed *shot = modelImage(doc, *own, frame))
+                    layer->image.write(shot->rect.x(), shot->rect.y(), shot->rect.width(), shot->rect.height(),
+                                       reinterpret_cast<const doc::Pixel *>(shot->image.constBits()),
+                                       shot->image.bytesPerLine() / 4);
+            if (how.matrix.isIdentity() && how.kind == doc::DeformerKind::None)
+                continue;
+        }
         const std::unique_ptr<deform::Field> field =
             how.kind == doc::DeformerKind::None ? nullptr : deform::makeField(how.kind, how.deformer, how.pose);
         const doc::Matrix2x3 m = how.matrix;
@@ -693,11 +713,9 @@ QRect FrameRenderer::contentBounds(const doc::Document &doc, int frame) const
         if ((m_only != doc::kNoId && cel.id() != m_only) || cel.properties().drawsNothing() || !cel.properties().visible)
             continue;
         const doc::Drawing *drawing = drawingOf(doc, cel, frame);
-        if (!drawing && !cel.properties().model3d)
+        if (!drawing)
             continue;
-        const Deformed *bent = cel.properties().model3d ? modelImage(doc, cel, frame) : deformed(doc, cel, *drawing, frame);
-        if (!bent && !drawing)
-            continue;
+        const Deformed *bent = deformed(doc, cel, *drawing, frame);
         const QRect own = bent ? bent->rect : drawingBounds(*drawing, m_guides);
         if (own.isEmpty())
             continue;
@@ -738,8 +756,7 @@ void FrameRenderer::compose(QImage &target, const QPoint &origin, const doc::Doc
         // On top of its own pose, what the trajectory it follows does (shown as drawn, it is not moved by it either).
         const doc::Matrix2x3 follow = cel.id() != m_asDrawn ? doc.followMatrix(cel, frame) : doc::Matrix2x3{};
         const float opacity = props.opacity * float(pose.opacity);
-        // A 3D model cel has no drawing: its model drawn on the page is what it shows.
-        if (!props.visible || opacity <= 0.0f || (!drawing && !props.model3d))
+        if (!props.visible || opacity <= 0.0f || !drawing)
             continue;
         const doc::Layer *only = nullptr; // the one layer shown, if there is just one
         int shown = 0;
@@ -749,11 +766,9 @@ void FrameRenderer::compose(QImage &target, const QPoint &origin, const doc::Doc
                     only = &layer;
                     ++shown;
                 }
-        if (shown == 0 && !props.model3d)
+        if (shown == 0)
             continue;
-        const Deformed *bent = props.model3d ? modelImage(doc, cel, frame) : deformed(doc, cel, *drawing, frame);
-        if (props.model3d && !bent)
-            continue;
+        const Deformed *bent = deformed(doc, cel, *drawing, frame);
         if (bent || (animated && !pose.movesNothing()) || !follow.isIdentity()) {
             // Moved as one piece: what its layers show together (bent by its deformation cel), read through the pose into
             // this area.

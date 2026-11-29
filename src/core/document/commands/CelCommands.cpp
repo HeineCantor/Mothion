@@ -22,8 +22,11 @@ std::size_t celBytes(const Cel *cel)
     if (cel)
         for (const auto &[id, d] : cel->drawings())
             total += d.memoryBytes();
-    if (cel && cel->model().source) // a 3D model: its file (its mesh read from it is about as big again)
-        total += 2 * cel->model().source->bytes.size();
+    if (cel) // 3D layers: their files (the meshes read from them are about as big again)
+        for (const TimeLayer &t : cel->timeLayers())
+            if (t.model)
+                for (const auto &source : t.model->model().sources())
+                    total += 2 * source->bytes.size();
     return total;
 }
 

@@ -73,10 +73,15 @@ namespace mothion::io {
 // Format 24 adds the trajectory a cel turns with, whether it follows it or not: the table "turning_cels", in place of
 // "oriented_cels".
 //
+// Format 25 adds the models of a 3D model cel after its first: the table "added_models"; and, in the keys of such a
+// cel, where each of its models stands (see rig3d::Pose).
+//
+// Format 26 has 3D layers in place of 3D model cels: the tables "model_layers" and "model_layer_files" in place of
+// "model_cels" and "added_models"; those of an older file are read as cels with one 3D layer.
+//
 // A save writes a new file next to the target and renames it over the old
 // one at the end, so a failed save never damages the previous file.
-
-inline constexpr int kProjectFormatVersion = 24;
+inline constexpr int kProjectFormatVersion = 26;
 inline constexpr char kProjectSuffix[] = "moth";
 inline constexpr char kOldProjectSuffix[] = "mothion"; // what projects were named before; they still open
 

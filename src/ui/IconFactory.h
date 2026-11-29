@@ -20,7 +20,7 @@ enum class IconId {
     CorrectLine, Symmetry,
     // A time layer (a layer in every frame of its cel): a clock; a new one, a clock with a plus.
     TimeLayer, AddTimeLayer,
-    // A 3D model cel: a cube with a plus (a new one).
+    // A 3D layer: a cube with a plus (a new one).
     NewModel3D,
 };
 

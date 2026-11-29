@@ -9,6 +9,7 @@
 #include "canvas/SelectionGrow.h"
 #include "canvas/VectorRender.h"
 #include "canvas/TileQt.h"
+#include "core/rig3d/Pose.h"
 #include "core/deform/BoneField.h"
 #include "core/deform/CurveField.h"
 #include "core/document/LipSync.h"
@@ -633,39 +634,208 @@ void DocumentController::addDeformer(doc::DeformerKind kind)
     chooseCel(id);
 }
 
-bool DocumentController::addModelCel(const QString &path, QString *error)
+namespace {
+
+// The same 3D layer's cel again, as it is now, with another id.
+std::shared_ptr<doc::Cel> copyOfLayerCel(const doc::Cel &from, doc::CelId id)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (error)
-            *error = tr("Cannot read %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
-        return false;
+    auto copy = std::make_shared<doc::Cel>(id, from.properties());
+    copy->setMotion(from.motion());
+    copy->setDeformer(from.deformer());
+    copy->setModel(from.model());
+    return copy;
+}
+
+// The models of the files at `paths`; none, and why, if one is no model.
+std::vector<std::shared_ptr<const doc::ModelSource>> readModels(const QStringList &paths, QString *error)
+{
+    std::vector<std::shared_ptr<const doc::ModelSource>> out;
+    for (const QString &path : paths) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            if (error)
+                *error = DocumentController::tr("Cannot read %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
+            return {};
+        }
+        const QByteArray bytes = file.readAll();
+        std::string why;
+        const QFileInfo info(path);
+        auto source = doc::makeModelSource(info.fileName().toStdString(),
+                                           std::vector<std::uint8_t>(bytes.begin(), bytes.end()), &why);
+        if (!source) {
+            if (error)
+                *error = DocumentController::tr("%1 is no model Mothion can read: %2")
+                             .arg(info.fileName(), QString::fromStdString(why));
+            return {};
+        }
+        out.push_back(std::move(source));
     }
-    const QByteArray bytes = file.readAll();
-    std::string why;
-    const QFileInfo info(path);
-    auto source = doc::makeModelSource(info.fileName().toStdString(), std::vector<std::uint8_t>(bytes.begin(), bytes.end()), &why);
-    if (!source) {
+    return out;
+}
+
+} // namespace
+
+doc::CelId DocumentController::currentModelCel() const
+{
+    const doc::Cel *cel = m_document->cel(m_currentCel);
+    const doc::TimeLayer *time = cel ? cel->timeLayer(m_currentLayer) : nullptr;
+    return time && time->model ? time->model->id() : doc::kNoId;
+}
+
+bool DocumentController::addModelLayer(const QStringList &paths, QString *error)
+{
+    auto fail = [error](const QString &why) {
         if (error)
-            *error = tr("%1 is no model Mothion can read: %2").arg(info.fileName(), QString::fromStdString(why));
+            *error = why;
         return false;
-    }
+    };
+    const doc::Cel *cel = m_document->cel(m_currentCel);
+    const doc::Drawing *drawing = currentDrawing();
+    if (!cel || cel->properties().drawsNothing())
+        return fail(tr("A 3D layer is made in a cel with drawings: choose one"));
+    if (cel->properties().locked)
+        return fail(tr("Cel “%1” is locked").arg(QString::fromStdString(cel->properties().name)));
+    auto sources = readModels(paths, error);
+    if (sources.empty())
+        return false;
+
     doc::Document &d = *m_document;
-    doc::CelProperties properties{info.completeBaseName().toStdString()};
-    properties.model3d = true;
-    auto cel = std::make_unique<doc::Cel>(d.allocateCelId(), std::move(properties));
+    const doc::LayerProperties properties{QFileInfo(paths.front()).completeBaseName().toStdString()};
+    doc::CelProperties own{properties.name};
+    own.model3d = true;
+    auto model = std::make_shared<doc::Cel>(d.allocateCelId(), std::move(own));
     doc::ModelRig rig;
-    rig.source = std::move(source);
+    rig.setSources(std::move(sources));
     rig.joints.resize(rig.model()->nodes.size());
     doc::Deformer rest; // its rest pose, where a first key starts from
     rest.rest = doc::modelRestPose(rig);
-    cel->setDeformer(std::move(rest));
-    cel->setModel(std::move(rig));
-    const doc::CelId id = cel->id();
-    if (!execute(std::make_unique<doc::AddCelCommand>(std::move(cel), d.indexOf(m_currentCel) + 1)))
+    model->setDeformer(std::move(rest));
+    model->setModel(std::move(rig));
+
+    std::vector<std::unique_ptr<doc::Command>> steps;
+    doc::DrawingId drawingId = drawing ? drawing->id : doc::kNoId;
+    int index = 1; // above the empty layer of a drawing made here
+    if (drawing) {
+        const int at = drawing->indexOf(m_currentLayer);
+        index = at < 0 ? int(drawing->layers.size()) : at + 1;
+    } else {
+        // Nothing on this frame: a drawing is made, for the whole scene in a cel that has none yet.
+        const bool empty = cel->timing().exposures().empty();
+        doc::NewDrawing created = doc::makeNewDrawing(d, m_currentCel, empty ? 0 : m_currentFrame,
+                                                      empty ? d.frameCount() : 1, newFrameLayerName());
+        drawingId = created.id;
+        steps.push_back(std::move(created.command));
+    }
+    auto add = std::make_unique<doc::AddLayerCommand>(d, m_currentCel, drawingId, index, properties, doc::TiledImage(),
+                                                      doc::LayerKind::Model);
+    add->makeTimeLayer();
+    const doc::LayerId id = add->layerId();
+    std::vector<doc::TimeLayer> layers = cel->timeLayers();
+    std::vector<doc::TimeLayer> before = layers;
+    layers.push_back({id, doc::kNoId, -1, std::move(model)});
+    steps.push_back(std::move(add));
+    steps.push_back(std::make_unique<doc::SetTimeLayersCommand>(m_currentCel, std::move(before), std::move(layers),
+                                                                doc::CommandKind::AddTimeLayer));
+    if (!execute(std::make_unique<doc::GroupCommand>(doc::CommandKind::AddTimeLayer, std::move(steps))))
         return false;
-    chooseCel(id);
+    chooseTimeLayer(m_currentCel, id);
     return true;
+}
+
+bool DocumentController::modelLocked(doc::CelId model) const
+{
+    doc::LayerId id = doc::kNoId;
+    const doc::Cel *host = m_document->layerCelHost(model, &id);
+    if (!host || host->properties().locked)
+        return true;
+    const doc::Layer *layer = timeLayerCopy(*host, id);
+    return !layer || layer->properties.locked;
+}
+
+const doc::Layer *DocumentController::timeLayerCopy(const doc::Cel &cel, doc::LayerId layer) const
+{
+    if (const doc::Drawing *shown = cel.drawing(shownDrawingId(cel)); shown && shown->layer(layer))
+        return shown->layer(layer);
+    for (const auto &[id, drawing] : cel.drawings())
+        if (const doc::Layer *found = drawing.layer(layer))
+            return found;
+    return nullptr;
+}
+
+namespace {
+
+// The steps that give a 3D layer other models: part i of them is part partFrom[i] of those it had (-1: a new one).
+std::unique_ptr<doc::Command> changeModels(const doc::Cel &cel,
+                                           std::vector<std::shared_ptr<const doc::ModelSource>> sources,
+                                           const std::vector<int> &partFrom)
+{
+    const doc::ModelRig &before = cel.model();
+    const rig3d::Model &from = *before.model();
+    doc::ModelRig rig;
+    rig.setSources(std::move(sources));
+    const rig3d::Model &to = *rig.model();
+    // The bones' settings go with their bones.
+    rig.joints.resize(to.nodes.size());
+    auto first = [](const rig3d::Model &m, int part) {
+        return m.parts.empty() ? 0 : m.parts[std::size_t(part)].firstNode;
+    };
+    auto count = [](const rig3d::Model &m, int part) {
+        return m.parts.empty() ? int(m.nodes.size()) : m.parts[std::size_t(part)].nodeCount;
+    };
+    for (int part = 0; part < to.partCount(); ++part)
+        if (const int old = partFrom[std::size_t(part)]; old >= 0)
+            for (int i = 0; i < count(from, old); ++i)
+                if (std::size_t(first(from, old) + i) < before.joints.size())
+                    rig.joints[std::size_t(first(to, part) + i)] = before.joints[std::size_t(first(from, old) + i)];
+
+    doc::Deformer rest = cel.deformer();
+    rest.rest = doc::modelRestPose(rig);
+    doc::CelMotion motion = cel.motion();
+    for (const doc::CelKey &key : cel.motion().keys(doc::Channel::Deform)) {
+        doc::CelPose pose = key.pose;
+        pose.deform = rig3d::remapPose(from, rig3d::Pose::fromNumbers(from, pose.deform), to, partFrom).toNumbers();
+        motion.setKey(doc::Channel::Deform, key.frame, pose, key.easing);
+    }
+    std::vector<std::unique_ptr<doc::Command>> steps;
+    steps.push_back(std::make_unique<doc::SetModelRigCommand>(cel.id(), std::move(rig)));
+    steps.push_back(std::make_unique<doc::SetDeformerCommand>(cel.id(), std::move(rest)));
+    steps.push_back(std::make_unique<doc::SetCelMotionCommand>(cel.id(), std::move(motion)));
+    return std::make_unique<doc::GroupCommand>(doc::CommandKind::EditModel, std::move(steps));
+}
+
+} // namespace
+
+bool DocumentController::addModels(doc::CelId celId, const QStringList &paths, QString *error)
+{
+    const doc::Cel *cel = m_document->cel(celId);
+    if (!cel || !cel->properties().model3d || cel->model().isEmpty() || modelLocked(celId))
+        return false;
+    const auto added = readModels(paths, error);
+    if (added.empty())
+        return false;
+    auto sources = cel->model().sources();
+    std::vector<int> partFrom;
+    for (std::size_t i = 0; i < sources.size(); ++i)
+        partFrom.push_back(int(i));
+    sources.insert(sources.end(), added.begin(), added.end());
+    partFrom.resize(sources.size(), -1);
+    return execute(changeModels(*cel, std::move(sources), partFrom));
+}
+
+bool DocumentController::removeModel(doc::CelId celId, int part)
+{
+    const doc::Cel *cel = m_document->cel(celId);
+    if (!cel || !cel->properties().model3d || modelLocked(celId))
+        return false;
+    auto sources = cel->model().sources();
+    if (sources.size() < 2 || part < 0 || part >= int(sources.size()))
+        return false;
+    std::vector<int> partFrom;
+    for (int i = 0; i < int(sources.size()); ++i)
+        if (i != part)
+            partFrom.push_back(i);
+    sources.erase(sources.begin() + part);
+    return execute(changeModels(*cel, std::move(sources), partFrom));
 }
 
 bool DocumentController::setModelJoint(doc::CelId celId, int node, const rig3d::JointSettings &settings)
@@ -978,7 +1148,7 @@ doc::LayerId DocumentController::addTimeLayer(doc::LayerKind kind)
     const doc::LayerId id = add->layerId();
     std::vector<doc::TimeLayer> layers = cel->timeLayers();
     std::vector<doc::TimeLayer> before = layers;
-    layers.push_back({id});
+    layers.push_back({id, doc::kNoId, -1, nullptr});
     std::vector<std::unique_ptr<doc::Command>> steps;
     steps.push_back(std::move(add));
     steps.push_back(std::make_unique<doc::SetTimeLayersCommand>(m_currentCel, std::move(before), std::move(layers),
@@ -1252,7 +1422,8 @@ bool DocumentController::copyLayers(const std::vector<LayerRef> &layers, QString
                 continue;
             seen.push_back(drawing);
             for (const doc::Layer &layer : drawing->layers)
-                if (std::find(layers.begin(), layers.end(), LayerRef{cel.id(), drawing->id, layer.id}) != layers.end())
+                if (layer.kind != doc::LayerKind::Model // (a 3D layer is its cel's: not copied on its own)
+                    && std::find(layers.begin(), layers.end(), LayerRef{cel.id(), drawing->id, layer.id}) != layers.end())
                     copied.push_back(layer);
         }
     }
@@ -1729,6 +1900,10 @@ bool DocumentController::shiftChosenCels(bool up)
 
 void DocumentController::chooseCel(doc::CelId id)
 {
+    if (m_document->layerCelHost(id)) {
+        setCurrentCel(id);
+        return;
+    }
     const doc::Cel *cel = m_document->cel(id);
     if (!cel)
         return;
@@ -1960,7 +2135,9 @@ bool DocumentController::applyCelPose(doc::CelId id, int frame, const doc::CelPo
         return false;
     doc::CelMotion motion = cel->motion();
     for (doc::Channel channel : channels) {
-        if (motion.keyAt(channel, frame)) {
+        // A 3D layer keys what is done to it at once: each drag stays, and is an undo step of its own. (A value left on the
+        // frame would not be one: Undo would take back what came before, down to the layer itself.)
+        if (motion.keyAt(channel, frame) || cel->properties().model3d) {
             motion.setKey(channel, frame, pose);
         } else {
             // No key of this channel here: the value stays only while this frame is the one shown (or until it is made a key).
@@ -2009,7 +2186,7 @@ void DocumentController::setCelPose(doc::CelId id, int frame, const doc::CelPose
         emit commandRefused(tr("Cel “%1” is locked").arg(QString::fromStdString(cel->properties().name)));
         return;
     }
-    if (cel->motion().keyAt(channel, frame))
+    if (cel->motion().keyAt(channel, frame) || cel->properties().model3d)
         setCelChannelKey(id, channel, frame, pose);
     else
         previewCelPose(id, frame, pose, {channel});
@@ -2070,7 +2247,7 @@ void DocumentController::beginFirstKey(doc::CelId id, int frame)
     doc::Cel *cel = m_document->cel(id);
     if (!cel || frame < 0)
         return;
-    // A 3D model cel: the first key of its pose, at rest (its other channels may have keys already).
+    // A 3D layer: the first key of its pose, at rest (its other channels may have keys already).
     const bool model = cel->properties().model3d;
     if (model ? cel->motion().hasKeys(doc::Channel::Deform) : !cel->motion().isEmpty())
         return;
@@ -2904,8 +3081,16 @@ doc::CelId DocumentController::rasterCel(doc::CelId celId, QString *reason)
 
 void DocumentController::copyCel(doc::CelId celId)
 {
-    if (const doc::Cel *cel = m_document->cel(celId))
-        m_copiedCel = std::make_shared<const doc::Cel>(*cel); // its pixels shared, copied only when written
+    const doc::Cel *cel = m_document->cel(celId);
+    if (!cel)
+        return;
+    auto copy = std::make_shared<doc::Cel>(*cel); // its pixels shared, copied only when written
+    std::vector<doc::TimeLayer> times = copy->timeLayers();
+    for (doc::TimeLayer &t : times)
+        if (t.model) // as it is now: what is done to the cel later is not the copy's
+            t.model = copyOfLayerCel(*t.model, t.model->id());
+    copy->setTimeLayers(std::move(times));
+    m_copiedCel = std::move(copy);
 }
 
 bool DocumentController::deleteCel(doc::CelId celId)
@@ -2960,6 +3145,8 @@ doc::CelId DocumentController::pasteCel()
             t.id = it->second;
             if (t.parent != doc::kNoId && !d.cel(t.parent))
                 t.parent = doc::kNoId, t.parentPart = -1;
+            if (t.model)
+                t.model = copyOfLayerCel(*t.model, d.allocateCelId());
             timeLayers.push_back(t);
         }
     cel->setTimeLayers(std::move(timeLayers));
@@ -3027,6 +3214,8 @@ doc::Layer *DocumentController::workLayer(bool changesIt, const QString &nothing
         return fail(tr("Layer “%1” is locked").arg(name));
     if (layer->kind == doc::LayerKind::Perspective)
         return fail(tr("“%1” is a perspective layer: it has no pixels to work on").arg(name));
+    if (layer->kind == doc::LayerKind::Model)
+        return fail(tr("“%1” is a 3D layer: it has no pixels to work on").arg(name));
     if (layer->kind == doc::LayerKind::Vector && !vectorOk)
         return fail(tr("“%1” is a vector layer: its strokes can't be cut by a selection, use the eraser").arg(name));
     return layer;
@@ -4162,6 +4351,12 @@ void DocumentController::setCurrentFrame(int frame)
 
 void DocumentController::setCurrentCel(doc::CelId cel)
 {
+    // A 3D layer's cel (its keys chosen, or a change of them undone) is no cel to be on: its layer is chosen instead.
+    doc::LayerId layer = doc::kNoId;
+    if (const doc::Cel *host = m_document->layerCelHost(cel, &layer)) {
+        chooseTimeLayer(host->id(), layer);
+        return;
+    }
     if (cel == m_currentCel || !m_document->cel(cel))
         return;
     interruptStroke();
@@ -4204,9 +4399,6 @@ std::optional<DocumentController::PaintTarget> DocumentController::beginPaint(bo
     if (cel->properties().deformer != doc::DeformerKind::None)
         return fail(tr("“%1” is a deformer: nothing is drawn on it, it bends the cels that follow it")
                         .arg(QString::fromStdString(cel->properties().name)));
-    if (cel->properties().model3d)
-        return fail(tr("“%1” is a 3D model: nothing is drawn on it, it is posed by its bones")
-                        .arg(QString::fromStdString(cel->properties().name)));
     if (!cel->properties().visible)
         return fail(tr("Cel “%1” is hidden").arg(QString::fromStdString(cel->properties().name)));
     if (cel->properties().locked)
@@ -4243,6 +4435,8 @@ std::optional<DocumentController::PaintTarget> DocumentController::beginPaint(bo
         return fail(tr("Layer “%1” is locked").arg(name));
     if (layer->kind == doc::LayerKind::Perspective)
         return fail(tr("“%1” is a perspective layer: it can't be drawn on").arg(name));
+    if (layer->kind == doc::LayerKind::Model)
+        return fail(tr("“%1” is a 3D layer: nothing is drawn on it, it is posed by its bones").arg(name));
     if (layer->kind == doc::LayerKind::Vector && !vectorOk)
         return fail(tr("“%1” is a vector layer: only the brush, the eraser and the bucket work on it so far").arg(name));
     state.target = {m_currentCel, drawing, m_currentLayer, &layer->image};
@@ -4314,7 +4508,7 @@ std::vector<DocumentController::PaintTarget> DocumentController::beginPaintLayer
         const doc::Cel *cel = m_document->cel(ref.cel);
         doc::Layer *layer = m_document->layer(ref.cel, ref.drawing, ref.layer);
         if (!layer || !cel->properties().visible || cel->properties().locked || !layer->properties.visible
-            || layer->properties.locked || layer->kind == doc::LayerKind::Perspective
+            || layer->properties.locked || layer->kind == doc::LayerKind::Perspective || layer->kind == doc::LayerKind::Model
             || (layer->kind == doc::LayerKind::Vector && !vectorOk))
             continue;
         PaintTarget target{ref.cel, ref.drawing, ref.layer, &layer->image};

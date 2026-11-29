@@ -133,11 +133,15 @@ private:
             doc::DeformerKind kind = doc::DeformerKind::None;
             doc::Deformer deformer;
             std::vector<double> pose;
+            doc::CelId modelCel = doc::kNoId; // a 3D layer's cel, its models and their pose
+            doc::ModelRig rig{};
+            std::vector<double> modelPose{};
             bool operator==(const How &o) const
             {
                 const doc::Matrix2x3 &m = matrix, &n = o.matrix;
                 return layer == o.layer && m.a == n.a && m.b == n.b && m.c == n.c && m.d == n.d && m.e == n.e && m.f == n.f
-                       && kind == o.kind && deformer == o.deformer && pose == o.pose;
+                       && kind == o.kind && deformer == o.deformer && pose == o.pose && modelCel == o.modelCel && rig == o.rig
+                       && modelPose == o.modelPose;
             }
         };
         doc::DrawingId drawing = doc::kNoId;
@@ -159,7 +163,7 @@ private:
     // what it is made of changes: the drawing's layers (their tiles: the copies kept here make a tile written to be a new
     // one), the deformer's bones or its pose.
     const Deformed *deformed(const doc::Document &doc, const doc::Cel &cel, const doc::Drawing &drawing, int frame) const;
-    // A 3D model cel's model as its pose on `frame` puts it, drawn on the page (cut to what it covers); nullptr for a cel
+    // A 3D layer cel's models as the pose on `frame` puts it, drawn on the page (cut to what it covers); nullptr for a cel
     // with no model, or one that covers nothing. Kept for each cel, made again only when its model, its settings, its
     // pose or the page's size change.
     const Deformed *modelImage(const doc::Document &doc, const doc::Cel &cel, int frame) const;

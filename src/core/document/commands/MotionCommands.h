@@ -46,7 +46,7 @@ private:
     Deformer m_before;
 };
 
-// Sets a 3D model cel's model and the settings of its bones (see Cel::model()).
+// Sets a 3D layer cel's models and the settings of its bones (see Cel::model()).
 class SetModelRigCommand : public Command
 {
 public:

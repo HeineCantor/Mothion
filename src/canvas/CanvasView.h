@@ -151,7 +151,7 @@ signals:
     void shapeChanged();
     // The puppet warp opened, changed or closed (see puppetBounds()).
     void puppetChanged();
-    // A joint of a 3D model cel was double clicked: its settings are asked for.
+    // A joint of a 3D layer was double clicked: its settings are asked for.
     void modelJointEditRequested(mothion::doc::CelId cel, int node);
 
 protected:

@@ -44,6 +44,8 @@ AddLayerCommand::AddLayerCommand(Document &doc, CelId cel, DrawingId drawing, in
 {
     m_layer->id = m_id;
     m_layer->time = false;
+    if (m_layer->kind == LayerKind::Model) // (a 3D layer is its cel's: on its own it is an empty one)
+        m_layer->kind = LayerKind::Raster;
 }
 
 ChangeSet AddLayerCommand::apply(Document &doc)

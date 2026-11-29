@@ -94,6 +94,29 @@ struct MorphSlot
     std::string name;
 };
 
+// Where a model stands in the scene: moved, turned and scaled (the same along each axis) as a whole, round its file's
+// origin.
+struct Placement
+{
+    Vec3 translation;
+    Quat rotation;
+    double scale = 1;
+
+    Mat4 matrix() const { return Mat4::trs(translation, rotation, {scale, scale, scale}); }
+};
+
+// One of the models put together into one (see combineModels()): its nodes and blend shapes among all, what it covers at
+// rest in its own space, its bones, and where it stands at rest.
+struct Part
+{
+    int firstNode = 0, nodeCount = 0;
+    int firstMorph = 0, morphCount = 0;
+    Vec3 boundsCenter;
+    double boundsRadius = 1;
+    std::vector<int> joints;
+    Placement rest;
+};
+
 struct Model
 {
     std::vector<Node> nodes;
@@ -103,15 +126,27 @@ struct Model
     std::vector<Material> materials;
     std::vector<Image> images;
     std::vector<MorphSlot> morphs; // all the morph targets of all the meshes, in order
-    // What its meshes cover in the rest pose: the middle and the half diagonal (0: not worked out, see computeRestBounds()).
+    // The models it was put together from; none for a model as read from its file (which is one part, itself).
+    std::vector<Part> parts;
+    // What its meshes cover in the rest pose: the middle, the half sizes along the axes and the half diagonal (0: not
+    // worked out, see computeRestBounds()).
     Vec3 boundsCenter;
+    Vec3 boundsHalf;
     double boundsRadius = 0;
 
     // The nodes that are bones to pose: those of the skins, or, a model with no skin, all the nodes.
     std::vector<int> joints() const;
     bool isJoint(int node) const;
+    int partCount() const { return parts.empty() ? 1 : int(parts.size()); }
+    // The part a node is of.
+    int partOf(int node) const;
     // The rest pose's global matrices of the nodes (the model's space).
     std::vector<Mat4> restGlobals() const;
 };
+
+// The models in one, to be seen by one camera: their nodes, meshes, skins, materials, images and blend shapes one after
+// another, in the order given, each a part. At rest the first stands where its file puts it and the others side by side
+// to its right (+x).
+Model combineModels(const std::vector<const Model *> &models);
 
 } // namespace mothion::rig3d

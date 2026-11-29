@@ -7,22 +7,17 @@ namespace mothion::rig3d {
 
 namespace {
 
-// The turn of a node in the model's space (its global matrix's rotation; a scale is taken as uniform).
-Quat globalTurn(const Model &model, const Pose &pose, int node)
+// The turn of the part a node is of, as the pose places it.
+Quat placedTurn(const Model &model, const Pose &pose, int node)
 {
-    Quat q;
-    std::vector<int> up;
-    for (int n = node; n >= 0; n = model.nodes[std::size_t(n)].parent)
-        up.push_back(n);
-    for (auto it = up.rbegin(); it != up.rend(); ++it)
-        q = q * pose.rotations[std::size_t(*it)];
-    return q;
+    const std::size_t part = std::size_t(model.partOf(node));
+    return part < pose.placements.size() ? pose.placements[part].rotation : Quat{};
 }
 
 Quat parentTurn(const Model &model, const Pose &pose, int node)
 {
     const int parent = model.nodes[std::size_t(node)].parent;
-    return parent >= 0 ? globalTurn(model, pose, parent) : Quat{};
+    return parent >= 0 ? nodeTurn(model, pose, parent) : placedTurn(model, pose, node);
 }
 
 Quat slerp(const Quat &a, Quat b, double t)
@@ -74,9 +69,34 @@ Rig Rig::make(const Model &model, const std::vector<JointSettings> &settings)
     rig.limits.resize(model.nodes.size());
     for (std::size_t n = 0; n < model.nodes.size(); ++n)
         rig.limits[n] = {model.nodes[n].rotation, limitFrame(model, int(n)), JointLimit(rig.settings[n])};
-    Vec3 center;
-    restBounds(model, center, rig.scale);
+    if (model.parts.empty()) {
+        Vec3 center;
+        rig.scales.resize(1);
+        restBounds(model, center, rig.scales[0]);
+    } else {
+        for (const Part &part : model.parts)
+            rig.scales.push_back(part.boundsRadius);
+    }
     return rig;
+}
+
+double Rig::scaleFor(const Model &model, const Pose &pose, int node) const
+{
+    const std::size_t part = std::size_t(model.partOf(node));
+    const double size = part < scales.size() ? scales[part] : 1.0;
+    return part < pose.placements.size() ? size * std::abs(pose.placements[part].scale) : size;
+}
+
+Quat nodeTurn(const Model &model, const Pose &pose, int node)
+{
+    // (The global matrix's rotation; a node's scale is taken as uniform.)
+    std::vector<int> up;
+    for (int n = node; n >= 0; n = model.nodes[std::size_t(n)].parent)
+        up.push_back(n);
+    Quat q = placedTurn(model, pose, node);
+    for (auto it = up.rbegin(); it != up.rend(); ++it)
+        q = q * pose.rotations[std::size_t(*it)];
+    return q;
 }
 
 std::vector<int> ikChain(const Model &model, const Rig &rig, int node)
@@ -92,6 +112,28 @@ std::vector<int> ikChain(const Model &model, const Rig &rig, int node)
     return chain;
 }
 
+std::vector<int> limbChain(const Model &model, const Rig &rig, int node)
+{
+    const std::vector<int> whole = ikChain(model, rig, node);
+    const std::vector<int> joints = model.joints();
+    auto bone = [&](int n) { return std::binary_search(joints.begin(), joints.end(), n); };
+    auto forks = [&](int n) {
+        int limbs = 0;
+        for (int c : model.nodes[std::size_t(n)].children) {
+            const auto &below = model.nodes[std::size_t(c)].children;
+            limbs += bone(c) && std::any_of(below.begin(), below.end(), bone);
+        }
+        return limbs > 1;
+    };
+    std::vector<int> chain;
+    for (int n : whole) {
+        if (!chain.empty() && forks(n))
+            break;
+        chain.push_back(n);
+    }
+    return chain;
+}
+
 Vec3 nodePosition(const Model &model, const Pose &pose, int node)
 {
     return globalMatrices(model, pose)[std::size_t(node)].translationPart();
@@ -99,9 +141,12 @@ Vec3 nodePosition(const Model &model, const Pose &pose, int node)
 
 bool solveIk(const Model &model, const Rig &rig, Pose &pose, int node, const Vec3 &target, const IkOptions &options)
 {
-    const std::vector<int> chain = ikChain(model, rig, node);
-    const double tolerance = options.tolerance * rig.scale;
-    const double tiny = 1e-4 * rig.scale; // CSP's 1e-4 on lengths, for a model of size 1
+    const std::vector<int> chain = options.limb ? limbChain(model, rig, node) : ikChain(model, rig, node);
+    if (node < 0 || node >= int(model.nodes.size()))
+        return false;
+    const double scale = rig.scaleFor(model, pose, node);
+    const double tolerance = options.tolerance * scale;
+    const double tiny = 1e-4 * scale; // CSP's 1e-4 on lengths, for a model of size 1
     auto reached = [&] { return length(nodePosition(model, pose, node) - target) <= tolerance; };
     if (chain.empty())
         return reached();
@@ -151,7 +196,7 @@ void aimAt(const Model &model, const Rig &rig, Pose &pose, int node, const Vec3 
     // From the top down: each takes 1/n of the angle still left (n: the bones still to turn, itself included), so the
     // parent, last, takes all that is left and the node points at the target.
     std::reverse(bones.begin(), bones.end());
-    const double tiny = 1e-4 * rig.scale;
+    const double tiny = 1e-4 * rig.scaleFor(model, pose, node);
     for (int round = 0; round < std::max(1, rounds); ++round)
         for (std::size_t i = 0; i < bones.size(); ++i) {
             const int j = bones[i];
@@ -176,6 +221,13 @@ void twistNode(const Model &model, const Rig &rig, Pose &pose, int node, double 
     const Vec3 axis = limit.frame.rotate({1, 0, 0});
     const Quat turned = (pose.rotations[std::size_t(node)] * Quat::axisAngle(axis, radians)).normalized();
     pose.rotations[std::size_t(node)] = limit.clamp(turned);
+}
+
+void rotateNode(const Model &model, const Rig &rig, Pose &pose, int node, const Vec3 &axis, double radians)
+{
+    if (node < 0 || node >= int(model.nodes.size()))
+        return;
+    pose.rotations[std::size_t(node)] = limitedTurn(model, rig, pose, node, Quat::axisAngle(axis, radians));
 }
 
 } // namespace mothion::rig3d

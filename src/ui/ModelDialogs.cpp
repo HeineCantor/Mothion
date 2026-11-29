@@ -3,6 +3,9 @@
 #include "core/rig3d/Pose.h"
 #include "document/DocumentController.h"
 
+#include <QMessageBox>
+#include <QMenu>
+#include <QFileDialog>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -143,7 +146,12 @@ BlendShapesDialog::BlendShapesDialog(document::DocumentController *document, doc
             auto *slider = new QSlider(Qt::Horizontal, inner);
             slider->setObjectName(QStringLiteral("blendShape%1").arg(slot));
             slider->setRange(0, 100);
-            form->addRow(QString::fromStdString(model->morphs[slot].name), slider);
+            QString name = QString::fromStdString(model->morphs[slot].name);
+            // Of which model, when there are several.
+            for (std::size_t i = 0; i < model->parts.size() && i < c->model().sources().size(); ++i)
+                if (int(slot) >= model->parts[i].firstMorph && int(slot) < model->parts[i].firstMorph + model->parts[i].morphCount)
+                    name = QString::fromStdString(c->model().sources()[i]->fileName) + QStringLiteral(": ") + name;
+            form->addRow(name, slider);
             connect(slider, &QSlider::valueChanged, this, [this, slot](int value) { preview(int(slot), value / 100.0); });
             connect(slider, &QSlider::sliderReleased, this, &BlendShapesDialog::finish);
             m_sliders.push_back(slider);
@@ -212,6 +220,34 @@ void BlendShapesDialog::finish()
     const doc::CelMotion before = *m_before;
     m_before.reset();
     m_document->finishCelPose(m_cel, before);
+}
+
+void addModelLayerActions(QMenu &menu, document::DocumentController *document, doc::CelId modelCel, QWidget *parent)
+{
+    const doc::Cel *cel = document->document().cel(modelCel);
+    if (!cel)
+        return;
+    // The weights of the models' blend shapes on the current frame.
+    QAction *shapes = menu.addAction(QObject::tr("Blend shapes…"), parent, [document, modelCel, parent] {
+        auto *dialog = new BlendShapesDialog(document, modelCel, parent);
+        dialog->show();
+    });
+    shapes->setEnabled(!cel->model().isEmpty() && !cel->model().model()->morphs.empty());
+    // More models in the layer, seen by the same camera, and one out of it.
+    QAction *more = menu.addAction(QObject::tr("Add models…"), parent, [document, modelCel, parent] {
+        const QStringList paths = QFileDialog::getOpenFileNames(parent, QObject::tr("Add models"), QString(),
+                                                                QObject::tr("glTF models (*.glb *.gltf)"));
+        QString error;
+        if (!paths.isEmpty() && !document->addModels(modelCel, paths, &error) && !error.isEmpty())
+            QMessageBox::warning(parent, QObject::tr("Add models"), error);
+    });
+    more->setEnabled(!cel->model().isEmpty());
+    QMenu *out = menu.addMenu(QObject::tr("Remove model"));
+    const auto &sources = cel->model().sources();
+    for (std::size_t i = 0; i < sources.size(); ++i)
+        out->addAction(QString::fromStdString(sources[i]->fileName), parent,
+                       [document, modelCel, i] { document->removeModel(modelCel, int(i)); });
+    out->setEnabled(sources.size() > 1);
 }
 
 } // namespace mothion::ui

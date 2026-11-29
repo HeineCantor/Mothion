@@ -19,6 +19,7 @@
 #include <QPointF>
 #include <QRect>
 #include <QString>
+#include <QStringList>
 
 #include <memory>
 #include <optional>
@@ -114,11 +115,18 @@ public:
     // if it is a drawn one, is bent by it (it becomes its parent, and follows the trajectory the cel followed). One undo
     // step; the new cel is chosen.
     void addDeformer(doc::DeformerKind kind);
-    // A 3D model cel above the current one (see doc::CelProperties::model3d) showing the glTF model of the file at `path`
-    // (kept whole in the project), named after the file, and chosen. One undo step; false, with `error` saying why, if the
-    // file cannot be read or holds no model Mothion can show.
-    bool addModelCel(const QString &path, QString *error = nullptr);
-    // What the person set for a node of a 3D model cel's model, to pose it (see rig3d::JointSettings). One undo step;
+    // A 3D layer (see doc::LayerKind::Model) above the current layer, in every frame of the current cel, showing the glTF
+    // models of the files at `paths` (on an empty frame a drawing is made first); false (and `error`) if the cel has no
+    // drawings to have it or a file is no model.
+    bool addModelLayer(const QStringList &paths, QString *error = nullptr);
+    // The cel of the current layer, a 3D layer (doc::TimeLayer::model): what is posed on the canvas. kNoId for any other.
+    doc::CelId currentModelCel() const;
+    // More models into a 3D layer (by its cel, doc::TimeLayer::model), beside those it has: its keys keep what they pose, the new ones as at rest. One
+    // undo step; false (and `error`) if one of the files is no model.
+    bool addModels(doc::CelId cel, const QStringList &paths, QString *error = nullptr);
+    // A model out of a 3D layer that has more than one (by its place among them); one undo step.
+    bool removeModel(doc::CelId cel, int part);
+    // What the person set for a node of a 3D layer's models, to pose it (see rig3d::JointSettings). One undo step;
     // false if nothing changes.
     bool setModelJoint(doc::CelId cel, int node, const rig3d::JointSettings &settings);
     // A bone added to a Bones deformation cel, from `from` to `to` on the page as drawn: a child of `parent` (-1: a root),
@@ -138,7 +146,7 @@ public:
     // The bones and the rest of a deformation cel (as many bones as it has: its keys keep their numbers). One undo step;
     // false if nothing changes or the bones are not as many.
     bool setDeformerRest(doc::CelId cel, doc::Deformer deformer);
-    // A key of a deformation cel's (or a 3D model cel's) Deform channel on `frame`, with `pose` (see doc::Deformer,
+    // A key of a deformation cel's (or a 3D layer cel's) Deform channel on `frame`, with `pose` (see doc::Deformer,
     // rig3d::Pose). One undo step.
     bool setDeformKey(doc::CelId cel, int frame, std::vector<double> pose);
     // Adds an empty layer of `kind` to the current drawing, above the current
@@ -291,6 +299,7 @@ public:
     // motion when the drag began); cancelCelPose() puts it back.
     // Only the `channels` of `pose` are the drag's: a key of a channel there is changed, with none its value goes with the
     // frame.
+    // (A 3D layer's cel has no values left on a frame: what changes on a frame with no key makes one.)
     void previewCelPose(doc::CelId cel, int frame, const doc::CelPose &pose, const std::vector<doc::Channel> &channels);
     // The same for several cels at once (cels moved together): the views are told once, so the frame is drawn once.
     struct CelPoseChange
@@ -821,6 +830,9 @@ signals:
     void floatingPasteStarted();
 
 private:
+    // Whether a 3D layer's models can not be changed: its cel or it locked, or `model` no 3D layer's cel.
+    bool modelLocked(doc::CelId model) const;
+    const doc::Layer *timeLayerCopy(const doc::Cel &cel, doc::LayerId layer) const;
     // A new cel above `above` of pictures: picture i is a drawing shown for runs[i].second frames from runs[i].first
     // (in order, apart). One undo step; the pictures are asked for one at a time, as they are put in.
     doc::CelId importRuns(const std::vector<std::pair<int, int>> &runs, const std::function<QImage(int)> &picture,

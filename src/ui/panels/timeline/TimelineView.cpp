@@ -319,7 +319,11 @@ std::vector<int> TimelineView::timeLinkChain(int celIndex, doc::LayerId layer) c
     const doc::Cel &cel = d.celAt(celIndex);
     const doc::TimeLayer *time = cel.timeLayer(layer);
     std::vector<int> chain;
-    if (!time || time->parent == doc::kNoId)
+    if (!time)
+        return chain;
+    if (time->model) // a 3D layer: the keys of its pose
+        chain.push_back(d.rowIndexOf(time->model->id()));
+    if (time->parent == doc::kNoId)
         return chain;
     const doc::Cel own = doc::Document::timeLayerAsCel(cel, *time);
     if (const doc::Cel *parent = d.cel(time->parent); parent && parent->properties().deformer != doc::DeformerKind::None)
@@ -958,7 +962,8 @@ void TimelineView::paintLinkHeader(QPainter &p, int row) const
     const int indent = (ref.depth + 1) * kIndent;
     p.fillRect(QRect(r.left() + 4 + indent, r.top() + 6, 4, r.height() - 12), colorForCel(colorSlot(trajectory.id())));
     const doc::DeformerKind kind = trajectory.properties().deformer;
-    icon(kind == doc::DeformerKind::Bones      ? IconId::Bones
+    icon(trajectory.properties().model3d       ? IconId::NewModel3D
+         : kind == doc::DeformerKind::Bones    ? IconId::Bones
          : kind == doc::DeformerKind::Curve    ? IconId::DeformCurve
          : kind == doc::DeformerKind::Envelope ? IconId::DeformEnvelope
                                                : IconId::Trajectory,
@@ -971,7 +976,7 @@ void TimelineView::paintLinkHeader(QPainter &p, int row) const
     p.setPen(trajectory.properties().visible ? palette().placeholderText().color()
                                              : palette().color(QPalette::Disabled, QPalette::Text));
     p.drawText(r.adjusted(30 + indent, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
-               QString::fromStdString(trajectory.properties().name));
+               trajectory.properties().model3d ? tr("3D pose") : QString::fromStdString(trajectory.properties().name));
     p.setFont(font());
     p.setPen(palette().mid().color());
     p.drawLine(r.bottomLeft(), r.bottomRight());
@@ -1043,6 +1048,10 @@ void TimelineView::showTimeLayerMenu(const QPoint &globalPos, int row)
     const doc::LayerId layer = ref.time;
     QMenu menu(this);
     addTimeLayerParentMenu(menu, m_document, cel, layer, this);
+    if (const doc::TimeLayer *time = cel.timeLayer(layer); time && time->model) {
+        menu.addSeparator();
+        addModelLayerActions(menu, m_document, time->model->id(), this);
+    }
     menu.addSeparator();
     menu.addAction(icon(IconId::Delete), tr("Delete time layer"), this,
                    [this, celId, layer] { m_document->removeTimeLayer(celId, layer); });
@@ -2601,15 +2610,7 @@ void TimelineView::addCelActions(QMenu &menu, const doc::Cel &cel)
     // A cel follows a trajectory (Follow trajectory), a trajectory another (Parent to): what it does comes on top of the
     // cel's own keys.
     addParentTrajectoryMenu(menu, m_document, cel, this);
-    if (cel.properties().model3d) {
-        // The weights of the model's blend shapes on the current frame.
-        QAction *shapes = menu.addAction(tr("Blend shapes…"), this, [this, celId] {
-            auto *dialog = new BlendShapesDialog(m_document, celId, this);
-            dialog->show();
-        });
-        shapes->setEnabled(!cel.model().isEmpty() && !cel.model().model()->morphs.empty());
-    }
-    if (!cel.properties().drawsNothing() && !cel.properties().model3d) {
+    if (!cel.properties().drawsNothing()) {
         // Lip sync: the cel's drawings are mouths (A to H, X), drawn in the Mouth chart panel and put by the mouth bar.
         QAction *chart = menu.addAction(tr("Mouth chart (lip sync)"), this, [this, celId](bool on) {
             QString reason;

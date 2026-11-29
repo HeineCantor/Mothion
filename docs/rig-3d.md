@@ -1,9 +1,10 @@
-# 3D model cels: posing a rigged model
+# 3D layers: posing a rigged model
 
-A **3D model cel** shows a rigged glTF model, posed by dragging its joints on the canvas and animated with keys like
-any other cel. The design follows a static reading of how CLIP STUDIO PAINT 5.0.4 poses its 3D models (CCD inverse
-kinematics, swing/twist joint limits, CPU linear blend skinning). The algorithms are written from that description, not
-ported from decompiled code, and where this implementation chooses differently it says so below.
+A **A **3D layer** shows rigged glTF models inside an ordinary cel. It is a time layer (one layer in every frame of its
+cel), posed by dragging joints on the canvas and animated with its own keys. The design follows a static reading of
+how CLIP STUDIO PAINT 5.0.4 poses its 3D models (CCD inverse kinematics, swing/twist joint limits, CPU linear blend
+skinning). The algorithms are written from that description, not ported from decompiled code, and where this
+implementation chooses differently it says so below.
 
 The rig maths live in `src/core/rig3d/` (plain C++, no Qt). The document side is `src/core/document/ModelCel.h`, and
 the canvas side is `src/canvas/ModelRenderer.*` and `src/canvas/ModelGizmo.*`. The dialogs are in
@@ -11,20 +12,37 @@ the canvas side is `src/canvas/ModelRenderer.*` and `src/canvas/ModelGizmo.*`. T
 
 ## Using it
 
-- **New 3D model cel**: the cube button in the Timeline's cel bar opens a `.glb` file, or a `.gltf` that keeps its
-  buffers inside (data URIs). The file is kept whole in the project, so the project opens anywhere.
+- **New 3D layer**: the cube button in the Layers panel opens one or more `.glb` files, or `.gltf` files that keep
+  their buffers inside (data URIs). The layer goes into the current cel. On an empty frame a drawing is made first
+  (for the whole scene if the cel has none). The files are kept whole in the project. The layer takes part in the
+  stack like any other (opacity, blend, order), but nothing is painted on it. The gizmo is there while it is the
+  current layer.
+- **Keys**: the Timeline shows a *3D pose* row under the layer. Unlike other cels, a change on a frame with no key
+  is not left on the frame: it makes a key there, so each drag is its own undo step. The cel's own position, rotation and scale keys still
+  move the whole cel.
 - **Posing** (any tool, out of rig mode). Each drag goes into the cel's Deform key on the current frame, following the
   rules of its keys, and is one undo step:
-  - drag a joint: its parent turns to point it at the pointer. Bones above it marked *Follow* share the turn. Dragging
-    a root joint moves the model;
-  - **Shift**+drag a joint: IK, with the chain from that joint up to the root (or to the first *Anchor*);
+  - drag a joint: IK, with the chain from that joint up to the root (or to the first *Anchor*). Dragging a root joint
+    moves the model;
+  - **Shift**+drag a joint: its parent turns to point it at the pointer. Bones above it marked *Follow* share the turn;
   - **Ctrl**+drag a joint: its bone twists round itself, one degree per pointer step;
   - drag on nothing: the camera orbits round the model. **Alt**+drag pans and **Ctrl**+drag dollies. This is off
     while Transform or Move is the tool, so they still move the cel as a flat picture.
+- **The 3D gizmo** (hidden while a joint, a model or the camera is dragged by itself): a click on a joint, or on a model's diamond (below its origin), chooses it and shows the gizmo.
+  - Arrows move a joint along an axis by IK of its limb: the chain stops where the skeleton forks (chest, pelvis)
+    or at an anchor, so a hand moves the arm only. A root joint and a pelvis simply move. On a model they
+    move the whole model.
+  - Rings turn the bone (within its limits) or the model round an axis.
+  - The square scales a model.
+  - The **Local/World** tag switches between the bone's limit-frame axes (or the model's) and the world's.
+  - Dragging the diamond moves the model across the view. A click on nothing lets go.
+- **Several models**: the layer's menu (Layers panel or Timeline) has *Add models…* and *Remove model*. The models share the cel's
+  camera and hide each other by depth. Each has its own position, rotation and uniform scale, keyed with the pose. At
+  rest they stand side by side. Adding or removing one keeps the keys of the others and is one undo step.
 - **Joint settings**: double-click a joint. The dialog sets anchor, follow, stiffness, soft limit zone, and twist and
   bend limits. In rig mode the chosen joint shows its limit frame: red along the bone, green and blue the two bend
   directions.
-- **Blend shapes**: the cel's menu in the Timeline, *Blend shapes…*: one slider per morph target, keyed with the pose.
+- **Blend shapes**: the layer's menu, *Blend shapes…*: one slider per morph target, keyed with the pose.
 
 The cel's other channels (position, rotation, scale, opacity) work as on any cel: they move the rendered picture.
 
@@ -55,13 +73,18 @@ blend shape and an orbit camera (yaw, pitch, distance, target, field of view). I
 the cel's Deform key:
 
 ```
-camera: yaw pitch distance tx ty tz fov │ node 0: qw qx qy qz tx ty tz │ node 1: … │ morph weights…
+camera: yaw pitch distance tx ty tz fov │ node 0: qw qx qy qz tx ty tz │ node 1: … │ morph weights… │
+model 0: tx ty tz qw qx qy qz scale │ model 1: …
 ```
 
 The keys interpolate number by number, and a quaternion in between is normalised again (nlerp). The gizmo keeps each
 quaternion on the same hemisphere as at the start of the drag, so neighbouring keys go the short way round. The rest
 pose (the model as made, seen whole from the front) is kept as the cel's `Deformer::rest`, so the code that makes a
 first key for a deformer works unchanged.
+
+Several models are put together into one `rig3d::Model` (`Combine.cpp`), each a *part*: its nodes, blend shapes and
+bones keep to their own range, and the part's placement is applied above its root nodes. IK chains stop at a root, so
+they never cross models. Old keys carry no placements; they are padded on load.
 
 ### Skinning (`Skinning`), as in CSP
 
@@ -136,16 +159,24 @@ materials are drawn first, alpha-blended ones after. Elsewhere (another thread, 
 each model cel's picture until its model, settings, pose or the page size change. It crops the picture to what it
 covers and moves it with the cel's own keys and trajectory.
 
+**A straight chain** pulled along itself by an arrow leaves CCD with no axis to turn about. When the target is not
+reached, the gizmo tries again from a slight bend across the view and keeps the result if it comes nearer.
+
 ## File format
 
-Format 22 adds the table `model_cels (cel, file_name, model blob, joints text)`: the glTF bytes whole and the joint
-settings as JSON (only what differs from the defaults). The poses are the cel's motion keys, saved as for any cel. A
-model that can no longer be read stays a model cel that shows nothing, and its keys are kept.
+Format 26 saves 3D layers as time layers of the kind `model`, with two tables: `model_layers (layer, cel_id, joints,
+motion)` and `model_layer_files (layer, position, file_name, model)`. The glTF bytes are kept whole. The joint
+settings are JSON (only what differs from the defaults), and `motion` holds the pose keys. In memory each 3D layer
+keeps its models and keys in a cel of its own (`doc::TimeLayer::model`). That cel is not one of the document's cels,
+so the posing code is the same as for any cel.
+
+Formats 22 to 25 had 3D model cels (`model_cels`, `added_models`). They open as a cel with one drawing for the whole
+scene and a 3D layer, with the pose keys moved to the layer. A model that can no longer be read leaves a layer that
+shows nothing.
 
 ## What is not done
 
 - glTF files with external buffers (export a `.glb`); textures other than the base colour; animations in the file.
 - CSP's PuruPuru spring physics (hair, cloth), its axis-reordering table, its solver for several effectors at once.
-- Translation constrained to a gizmo axis (CSP's `FUN_143a23d90`). Targets here lie in the plane across the view
-  through the joint.
+- CSP's own axis-constrained translation (`FUN_143a23d90`): the gizmo's arrows are this implementation's design.
 - Validation against CSP itself: as the research says, it is static reading until a dynamic test confirms it.

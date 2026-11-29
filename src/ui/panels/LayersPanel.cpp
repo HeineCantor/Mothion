@@ -11,11 +11,14 @@
 #include "document/DocumentController.h"
 #include "tools/ToolState.h"
 #include "ui/IconFactory.h"
+#include "ui/ModelDialogs.h"
 #include "ui/Shortcuts.h"
 #include "ui/Theme.h"
 #include "ui/panels/BlendModes.h"
 #include "ui/panels/timeline/TimelineView.h"
 
+#include <QMessageBox>
+#include <QFileDialog>
 #include <QComboBox>
 #include <QDrag>
 #include <QDropEvent>
@@ -406,6 +409,10 @@ LayersPanel::LayersPanel(DocumentController *document, QWidget *parent)
     , m_addLayer(actionButton(IconId::AddLayer, tr("New layer"), this))
     , m_addPerspective(actionButton(IconId::AddPerspective, tr("New perspective layer"), this))
     , m_addVector(actionButton(IconId::AddVector, tr("New vector layer"), this))
+    , m_addModelLayer(actionButton(IconId::NewModel3D,
+                                   tr("New 3D layer, from glTF files (.glb or .gltf): drag its joints to pose it (IK), "
+                                      "Shift+drag to aim one bone, Ctrl+drag to twist a bone, drag on nothing to turn round it"),
+                                   this))
     , m_addTimeLayer(actionButton(IconId::AddTimeLayer, tr("New time layer: one layer in every frame of the cel"), this))
     , m_rasterize(actionButton(IconId::Rasterize, tr("Rasterize the selected vector layers: they become raster layers"), this))
     , m_merge(actionButton(IconId::MergeLayers, tr("Merge the selected layers"), this))
@@ -503,6 +510,9 @@ LayersPanel::LayersPanel(DocumentController *document, QWidget *parent)
         m_addTimeLayer->setMenu(kinds);
     }
     buttons->addWidget(m_addTimeLayer);
+    m_addModelLayer->setObjectName(QStringLiteral("addModelLayer"));
+    connect(m_addModelLayer, &QToolButton::clicked, this, &LayersPanel::addModelLayerClicked);
+    buttons->addWidget(m_addModelLayer);
     buttons->addWidget(m_merge);
     buttons->addWidget(m_mergeDown);
     buttons->addWidget(m_remove);
@@ -898,7 +908,10 @@ void LayersPanel::rebuildTree()
             clock->setObjectName(QStringLiteral("timeIcon"));
             clock->setToolTip(tr("Time layer: in every frame of the cel"));
             th->addWidget(clock);
-            th->addWidget(iconLabel(layer.kind == doc::LayerKind::Vector ? IconId::KindVector : IconId::KindRaster, timeRow));
+            th->addWidget(iconLabel(layer.kind == doc::LayerKind::Vector  ? IconId::KindVector
+                                    : layer.kind == doc::LayerKind::Model ? IconId::NewModel3D
+                                                                          : IconId::KindRaster,
+                                    timeRow));
             auto *timeText = new QLabel(propertiesText(layer.properties.opacity, layer.properties.blend,
                                                        layer.properties.name),
                                         timeRow);
@@ -978,12 +991,14 @@ void LayersPanel::rebuildTree()
                     lh->addWidget(maskThumb);
                 }
                 // What the layer is, at a glance: raster, vector or perspective (a rasterized layer keeps its name).
-                auto *kindIcon = iconLabel(layer.kind == doc::LayerKind::Vector        ? IconId::KindVector
+                auto *kindIcon = iconLabel(layer.kind == doc::LayerKind::Model ? IconId::NewModel3D
+                                           : layer.kind == doc::LayerKind::Vector        ? IconId::KindVector
                                            : layer.kind == doc::LayerKind::Perspective ? IconId::KindPerspective
                                                                                        : IconId::KindRaster,
                                            layerRow);
                 kindIcon->setObjectName(QStringLiteral("kindIcon"));
-                kindIcon->setToolTip(layer.kind == doc::LayerKind::Vector        ? tr("Vector layer")
+                kindIcon->setToolTip(layer.kind == doc::LayerKind::Model         ? tr("3D layer")
+                                     : layer.kind == doc::LayerKind::Vector      ? tr("Vector layer")
                                      : layer.kind == doc::LayerKind::Perspective ? tr("Perspective layer")
                                                                                  : tr("Raster layer"));
                 lh->addWidget(kindIcon);
@@ -1557,6 +1572,21 @@ void LayersPanel::addTimeLayerClicked(doc::LayerKind kind)
         emit statusMessage(tr("A time layer is made from a frame of a cel: go to a frame the cel shows"));
 }
 
+void LayersPanel::addModelLayerClicked()
+{
+    if (m_focus == Focus::Camera)
+        return;
+    // Several files chosen together go into the one layer.
+    const QStringList paths = QFileDialog::getOpenFileNames(this, tr("New 3D layer"), QString(),
+                                                            tr("glTF models (*.glb *.gltf)"));
+    if (paths.isEmpty())
+        return;
+    m_focus = Focus::Layer; // the new layer is shown as current
+    QString error;
+    if (!m_document->addModelLayer(paths, &error))
+        QMessageBox::warning(this, tr("New 3D layer"), error);
+}
+
 void LayersPanel::addClicked(doc::LayerKind kind)
 {
     switch (m_focus) {
@@ -1759,6 +1789,14 @@ void LayersPanel::showContextMenu(const QPoint &at)
                 emit statusMessage(reason);
         });
         rasterize->setEnabled(m_document->canRasterizeLayers(ids));
+    }
+    if (rowKind == Row::Layer) {
+        const doc::Cel *cel = m_document->document().cel(rowCel);
+        if (const doc::TimeLayer *time = cel ? cel->timeLayer(rowLayer) : nullptr; time && time->model) {
+            menu.addSeparator();
+            addModelLayerActions(menu, m_document, time->model->id(), this);
+            menu.addSeparator();
+        }
     }
     if (kindOf(item) == Row::Layer) {
         menu.addAction(tr("Cut layers"), this, &LayersPanel::cutLayers);
@@ -2140,6 +2178,7 @@ void LayersPanel::syncHeader()
     m_addPerspective->setEnabled(canAdd);
     m_addVector->setEnabled(canAdd);
     m_addTimeLayer->setEnabled(canAdd);
+    m_addModelLayer->setEnabled(canAdd);
     m_rasterize->setEnabled(canRasterize);
     m_remove->setEnabled(canRemove);
     m_merge->setEnabled(canMerge);

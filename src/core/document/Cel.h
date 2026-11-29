@@ -8,6 +8,7 @@
 #include "core/document/Timing.h"
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -41,9 +42,8 @@ struct CelProperties
     // A mouth chart, for the lip sync (see LipSync.h): a drawing for each mouth shape, named after it, shown frame by
     // frame as the sound says. The Timeline's mouth bar and the Mouth chart panel are for these cels only.
     bool mouthChart = false;
-    // A 3D model cel: no drawings; it shows its model (see Cel::model()) as its Deform keys pose it (see rig3d::Pose),
-    // drawn on the page through the pose's camera, then moved, turned, scaled and faded by its other keys as any cel.
-    // Fixed when it is made.
+    // The cel of a 3D layer (see TimeLayer::model): not one of the document's cels, but it is posed and keyed as one:
+    // its models (Cel::model()) and the keys of its Deform channel, their pose (see rig3d::Pose).
     bool model3d = false;
 
     // A trajectory or a deformation cel: a cel with no drawings, never drawn.
@@ -52,14 +52,14 @@ struct CelProperties
     bool operator==(const CelProperties &) const = default;
 };
 
-// Whether a cel has keys of `channel`: a deformation cel only of Deform (its pose), a 3D model cel of all (Deform: its
-// model's pose), any other of all but Deform.
+// Whether a cel has keys of `channel`: a deformation cel and a 3D layer's only of Deform (their pose), any other of all
+// but Deform.
 inline bool hasChannel(const CelProperties &properties, Channel channel)
 {
-    if (properties.model3d)
-        return true;
-    return (properties.deformer != DeformerKind::None) == (channel == Channel::Deform);
+    return (properties.deformer != DeformerKind::None || properties.model3d) == (channel == Channel::Deform);
 }
+
+class Cel;
 
 // A time layer of a cel (see Layer::time): its id, and what moves or bends it on its own: like a cel, the trajectory it
 // follows or the deformation cel that bends it (kNoId: none), or the part of that deformer it is carried by (-1: bent by
@@ -69,6 +69,10 @@ struct TimeLayer
     LayerId id = kNoId;
     CelId parent = kNoId;
     int parentPart = -1;
+    // A 3D layer's (see LayerKind::Model) models, their pose keys and the settings of their bones: a cel of its own
+    // (CelProperties::model3d), found by its id as any (Document::cel()); null for any other time layer. Shared by the
+    // copies of this struct, so an undone deletion brings it back as it was.
+    std::shared_ptr<Cel> model;
     bool operator==(const TimeLayer &) const = default;
 };
 
@@ -103,7 +107,7 @@ public:
     // A deformation cel's bones and their rest (see CelProperties::deformer); empty for any other.
     const Deformer &deformer() const { return m_deformer; }
     void setDeformer(Deformer deformer) { m_deformer = std::move(deformer); }
-    // A 3D model cel's model and the settings of its bones (see CelProperties::model3d); empty for any other.
+    // A 3D layer cel's models and the settings of their bones (see CelProperties::model3d); empty for any other.
     const ModelRig &model() const { return m_model; }
     void setModel(ModelRig model) { m_model = std::move(model); }
     // The Blender scene the cel was rendered from, if it was (see BlenderLink).

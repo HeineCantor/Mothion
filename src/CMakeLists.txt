@@ -36,6 +36,7 @@ add_library(mothion_core STATIC
     core/rig3d/Math3d.h
     core/rig3d/Model.h
     core/rig3d/Pose.h core/rig3d/Pose.cpp
+    core/rig3d/Combine.cpp
     core/rig3d/GltfLoader.h core/rig3d/GltfLoader.cpp
     core/rig3d/Skinning.h core/rig3d/Skinning.cpp
     core/rig3d/JointLimit.h core/rig3d/JointLimit.cpp

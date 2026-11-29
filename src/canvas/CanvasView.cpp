@@ -302,7 +302,7 @@ CanvasView::CanvasView(ToolState *toolState, document::DocumentController *docum
     m_boneGizmo.setRepaint([this] { update(); });
     m_curveGizmo.setRigMode(m_toolState->rigMode());
     m_curveGizmo.setRepaint([this] { update(); });
-    // A 3D model cel: its joints posed by dragging (a drag on nothing turns its camera, but with the tools that move cels).
+    // A 3D layer: its joints posed by dragging (a drag on nothing turns its camera, but with the tools that move cels).
     m_modelGizmo.setRigMode(m_toolState->rigMode());
     m_modelGizmo.setRepaint([this] { update(); });
     m_modelGizmo.setEditJoint([this](doc::CelId cel, int node) { emit modelJointEditRequested(cel, node); });

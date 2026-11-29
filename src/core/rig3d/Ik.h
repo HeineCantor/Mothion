@@ -13,7 +13,10 @@ struct Rig
 {
     std::vector<JointSettings> settings; // one for each node (the default for one that has none)
     std::vector<NodeLimit> limits;       // one for each node
-    double scale = 1;                    // the model's size (the radius of its meshes at rest): for its tolerances
+    // The size of each part (the radius of its meshes at rest, in its own space): for the tolerances.
+    std::vector<double> scales;
+    // The size of the part `node` is of, as the pose scales it.
+    double scaleFor(const Model &model, const Pose &pose, int node) const;
 
     static Rig make(const Model &model, const std::vector<JointSettings> &settings);
 };
@@ -21,12 +24,17 @@ struct Rig
 // The bones IK turns to bring `node` somewhere: its parent and up, bone after bone, to the root, stopping before the
 // first one that is anchored or is no bone (a node of the file that only holds the skeleton). From the tip.
 std::vector<int> ikChain(const Model &model, const Rig &rig, int node);
+// The same stopped where the limb joins the rest of the body: before the first bone above the parent that the skeleton
+// forks at (two or more of its bone children have bones of their own: a chest, a pelvis; a bone's twist or end helpers
+// do not count). The parent is always in it, unless anchored.
+std::vector<int> limbChain(const Model &model, const Rig &rig, int node);
 
 struct IkOptions
 {
     int iterations = 24; // CCD sweeps of the whole chain at most
     // Stops once the node is this near the target (times the rig's scale).
     double tolerance = 1e-4;
+    bool limb = false; // the chain is limbChain(), not ikChain()
 };
 
 // CCD (cyclic coordinate descent): over and over, each bone of the chain from the tip to the root is turned round its
@@ -44,6 +52,12 @@ void aimAt(const Model &model, const Rig &rig, Pose &pose, int node, const Vec3 
 
 // The node turned round its own bone (the x of its limit frame) by `radians`, within its limits.
 void twistNode(const Model &model, const Rig &rig, Pose &pose, int node, double radians);
+
+// The node turned round `axis` (a direction in the model's space) through its start by `radians`, within its limits.
+void rotateNode(const Model &model, const Rig &rig, Pose &pose, int node, const Vec3 &axis, double radians);
+
+// The turn of a node in the model's space in the pose, its part's placement included.
+Quat nodeTurn(const Model &model, const Pose &pose, int node);
 
 // The node's start in the model's space in the pose.
 Vec3 nodePosition(const Model &model, const Pose &pose, int node);

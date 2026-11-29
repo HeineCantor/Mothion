@@ -10,7 +10,7 @@
 
 namespace mothion::doc {
 
-// The 3D model a model cel shows, as it was imported: the file's name and bytes (kept whole in the project, so it opens
+// The 3D model a 3D layer shows, as it was imported: the file's name and bytes (kept whole in the project, so it opens
 // anywhere) and the model read from them. Never changed once made: cels and undo steps share it.
 struct ModelSource
 {
@@ -19,17 +19,28 @@ struct ModelSource
     std::shared_ptr<const rig3d::Model> model;
 };
 
-// A 3D model cel's own (see CelProperties::model3d): its model, and what the person set for each of its nodes to pose it
-// (one for each node; see rig3d::JointSettings). Its poses are the keys of its Deform channel (see rig3d::Pose); its rest
-// is the model as it was made, kept as the cel's Deformer rest so a first key starts from it.
+// A 3D layer cel's own (see CelProperties::model3d): its models, seen together by one camera, and what the person set for
+// each of their nodes to pose them (one for each node; see rig3d::JointSettings). Its poses are the keys of its Deform
+// channel (see rig3d::Pose); its rest is the models as they were made, kept as the cel's Deformer rest so a first key
+// starts from it.
 struct ModelRig
 {
-    std::shared_ptr<const ModelSource> source;
     std::vector<rig3d::JointSettings> joints;
 
-    bool isEmpty() const { return !source || !source->model; }
-    const rig3d::Model *model() const { return source ? source->model.get() : nullptr; }
-    bool operator==(const ModelRig &o) const { return source == o.source && joints == o.joints; }
+    // The files, in the order they were put in; each is a part of model() (see rig3d::Part).
+    const std::vector<std::shared_ptr<const ModelSource>> &sources() const { return m_sources; }
+    // Sets the files (those with no model are left out) and puts their models together.
+    void setSources(std::vector<std::shared_ptr<const ModelSource>> sources);
+
+    bool isEmpty() const { return !m_model; }
+    // All the models in one; the file's own for a single one.
+    const rig3d::Model *model() const { return m_model.get(); }
+    const std::shared_ptr<const rig3d::Model> &sharedModel() const { return m_model; }
+    bool operator==(const ModelRig &o) const { return m_sources == o.m_sources && joints == o.joints; }
+
+private:
+    std::vector<std::shared_ptr<const ModelSource>> m_sources;
+    std::shared_ptr<const rig3d::Model> m_model;
 };
 
 // The model read from a file's bytes, ready to share; nullptr (and `error` says why) if they are no model.

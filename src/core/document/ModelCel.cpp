@@ -17,6 +17,20 @@ std::shared_ptr<const ModelSource> makeModelSource(std::string fileName, std::ve
     return source;
 }
 
+void ModelRig::setSources(std::vector<std::shared_ptr<const ModelSource>> sources)
+{
+    std::erase_if(sources, [](const std::shared_ptr<const ModelSource> &s) { return !s || !s->model; });
+    m_sources = std::move(sources);
+    if (m_sources.size() <= 1) {
+        m_model = m_sources.empty() ? nullptr : m_sources.front()->model;
+        return;
+    }
+    std::vector<const rig3d::Model *> models;
+    for (const auto &source : m_sources)
+        models.push_back(source->model.get());
+    m_model = std::make_shared<const rig3d::Model>(rig3d::combineModels(models));
+}
+
 std::vector<double> modelRestPose(const ModelRig &rig)
 {
     const rig3d::Model *model = rig.model();
