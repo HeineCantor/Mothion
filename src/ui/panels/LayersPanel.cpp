@@ -409,8 +409,8 @@ LayersPanel::LayersPanel(DocumentController *document, QWidget *parent)
     , m_addPerspective(actionButton(IconId::AddPerspective, tr("New perspective layer"), this))
     , m_addVector(actionButton(IconId::AddVector, tr("New vector layer"), this))
     , m_addModelLayer(actionButton(IconId::NewModel3D,
-                                   tr("New 3D layer, from glTF files or .blend scenes: drag its joints to pose it (IK), "
-                                      "Shift+drag to aim one bone, Ctrl+drag to twist a bone, drag on nothing to turn round it"),
+                                   tr("New 3D layer, from glTF files or .blend scenes: drag the model's parts to pose it (IK), "
+                                      "Shift+drag to turn one bone, Ctrl+drag to twist a bone, drag on nothing to turn round it"),
                                    this))
     , m_addTimeLayer(actionButton(IconId::AddTimeLayer, tr("New time layer: one layer in every frame of the cel"), this))
     , m_rasterize(actionButton(IconId::Rasterize, tr("Rasterize the selected vector layers: they become raster layers"), this))

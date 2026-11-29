@@ -20,16 +20,17 @@ the canvas side is `src/canvas/ModelRenderer.*` and `src/canvas/ModelGizmo.*`. T
 - **Keys**: the Timeline shows a *3D pose* row under the layer. Unlike other cels, a change on a frame with no key
   is not left on the frame: it makes a key there, so each drag is its own undo step. The cel's own position, rotation and scale keys still
   move the whole cel.
-- **Posing** (any tool, out of rig mode). Each drag goes into the cel's Deform key on the current frame, following the
-  rules of its keys, and is one undo step:
-  - drag a joint: IK of its limb. The chain goes from that joint up to where the skeleton forks (chest, pelvis) or to
-    the first *Anchor*, so a hand moves the arm only. A root joint and a pelvis move the model;
-  - **Shift**+drag a joint: its parent turns to point it at the pointer. Bones above it marked *Follow* share the turn;
-  - **Ctrl**+drag a joint: its bone twists round itself, one degree per pointer step;
+- **Posing** (any tool, out of rig mode). The model is taken by its surface: the part a bone holds (the triangles it
+  weighs most) lights up under the pointer, and a drag on it brings the point taken along with the pointer. Each drag
+  goes into the layer's Deform key on the current frame and is one undo step:
+  - drag a part: IK of its limb. The chain is that bone and those above it up to where the skeleton forks (chest,
+    pelvis) or to the first *Anchor*. The part of a root or of a pelvis moves the model;
+  - **Shift**+drag: that bone alone turns. Bones above it marked *Follow* share the turn;
+  - **Ctrl**+drag: the bone twists round itself, one degree per pointer step;
   - drag on nothing: the camera orbits round the model. **Alt**+drag pans and **Ctrl**+drag dollies. This is off
     while Transform or Move is the tool, so they still move the cel as a flat picture.
-- **The 3D gizmo** (hidden while a joint, a model or the camera is dragged by itself): a click on a joint, or on a model's diamond (below its origin), chooses it and shows the gizmo.
-  - Arrows move a joint along an axis, with the same IK as a drag. On a model they move the whole model.
+- **The 3D gizmo** (hidden while a joint, a model or the camera is dragged by itself): a click on a bone's part, or on a model's diamond (below its origin), chooses it and shows the gizmo.
+  - Arrows move a joint along an axis, by IK of the limb above it. On a model they move the whole model.
   - Rings turn the bone (within its limits) or the model round an axis.
   - The square scales a model.
   - The **Local/World** tag switches between the bone's limit-frame axes (or the model's) and the world's.
@@ -37,7 +38,7 @@ the canvas side is `src/canvas/ModelRenderer.*` and `src/canvas/ModelGizmo.*`. T
 - **Several models**: the layer's menu (Layers panel or Timeline) has *Add models…* and *Remove model*. The models share the cel's
   camera and hide each other by depth. Each has its own position, rotation and uniform scale, keyed with the pose. At
   rest they stand side by side. Adding or removing one keeps the keys of the others and is one undo step.
-- **Joint settings**: double-click a joint. The dialog sets anchor, follow, stiffness, soft limit zone, and twist and
+- **Joint settings**: double-click a bone's part (or its dot in rig mode, where the bones show as dots and lines). The dialog sets anchor, follow, stiffness, soft limit zone, and twist and
   bend limits. In rig mode the chosen joint shows its limit frame: red along the bone, green and blue the two bend
   directions.
 - **Blend shapes**: the layer's menu, *Blend shapes…*: one slider per morph target, keyed with the pose.

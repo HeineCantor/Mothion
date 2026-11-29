@@ -1,6 +1,7 @@
 // The rig of 3D models: reading glTF, the pose, skinning, the joints' limits, IK, drawing on the CPU.
 #include "core/rig3d/GltfLoader.h"
 #include "core/rig3d/Ik.h"
+#include "core/rig3d/Surface.h"
 #include "core/rig3d/JointLimit.h"
 #include "core/rig3d/Pose.h"
 #include "core/rig3d/Skinning.h"
@@ -76,6 +77,43 @@ private slots:
     void aimSharesAmongFollowers();
     void twistKeepsLimit();
     void rasterDrawsModel();
+
+    // The surface of the arm: each part its bone's, and a ray finds the one in front.
+    void surfaceByBone()
+    {
+        const Model m = *loadGltf(rig3d_fixture::armGltf(false), nullptr);
+        const Surface s = surfaceOf(m, Pose::rest(m));
+        QCOMPARE(s.triangles.size(), s.bones.size());
+        for (auto [y, bone] : {std::pair{0.2, 0}, {1.2, 1}, {2.7, 2}}) {
+            const std::optional<SurfaceHit> found = hit(s, {0.02, y, 5}, {0, 0, -1});
+            QVERIFY(found);
+            QCOMPARE(found->bone, bone);
+            QVERIFY(std::abs(found->point.z - 0.1) < 1e-6); // the near side
+        }
+        QVERIFY(!hit(s, {1, 1, 5}, {0, 0, -1}));
+    }
+
+    // A point carried by a bone brought to a target: by IK of the bone and those above, or by turning it alone.
+    void gripBroughtToATarget()
+    {
+        const Model m = *loadGltf(rig3d_fixture::armGltf(false), nullptr);
+        const Rig rig = Rig::make(m, {});
+        const Pose rest = Pose::rest(m);
+        const Vec3 grip{0.1, 0.8, 0}; // on bone 2, near its end
+        auto at = [&](const Pose &p) { return globalMatrices(m, p)[2].point(grip); };
+        QCOMPARE(gripChain(m, rig, 2), (std::vector<int>{2, 1, 0}));
+        const Vec3 target{1.2, 2.0, 0};
+        Pose pose = rest;
+        IkOptions options;
+        options.grip = grip;
+        solveIk(m, rig, pose, 2, target, options);
+        QVERIFY2(length(at(pose) - target) < 0.02, qPrintable(QString::number(length(at(pose) - target))));
+        pose = rest;
+        aimAt(m, rig, pose, 2, target, 2, grip);
+        QCOMPARE(pose.rotations[1], rest.rotations[1]);
+        const Vec3 joint = nodePosition(m, pose, 2);
+        QVERIFY(dot(normalized(at(pose) - joint), normalized(target - joint)) > 0.9999);
+    }
 
     // A body: root, pelvis, chest; two arms (shoulder, elbow, hand, two fingers of two bones) and a neck with a head.
     void limbsStopWhereTheBodyForks()

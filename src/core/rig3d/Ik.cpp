@@ -134,6 +134,27 @@ std::vector<int> limbChain(const Model &model, const Rig &rig, int node)
     return chain;
 }
 
+std::vector<int> gripChain(const Model &model, const Rig &rig, int node)
+{
+    std::vector<int> chain;
+    if (node < 0 || node >= int(model.nodes.size()) || rig.settings[std::size_t(node)].anchor || !isBone(model, node))
+        return chain;
+    chain.push_back(node);
+    const std::vector<int> joints = model.joints();
+    auto bone = [&](int n) { return std::binary_search(joints.begin(), joints.end(), n); };
+    for (int n : ikChain(model, rig, node)) {
+        int limbs = 0;
+        for (int c : model.nodes[std::size_t(n)].children) {
+            const auto &below = model.nodes[std::size_t(c)].children;
+            limbs += bone(c) && std::any_of(below.begin(), below.end(), bone);
+        }
+        if (limbs > 1)
+            break;
+        chain.push_back(n);
+    }
+    return chain;
+}
+
 Vec3 nodePosition(const Model &model, const Pose &pose, int node)
 {
     return globalMatrices(model, pose)[std::size_t(node)].translationPart();
@@ -141,13 +162,20 @@ Vec3 nodePosition(const Model &model, const Pose &pose, int node)
 
 bool solveIk(const Model &model, const Rig &rig, Pose &pose, int node, const Vec3 &target, const IkOptions &options)
 {
-    const std::vector<int> chain = options.limb ? limbChain(model, rig, node) : ikChain(model, rig, node);
+    const std::vector<int> chain = options.grip   ? gripChain(model, rig, node)
+                                   : options.limb ? limbChain(model, rig, node)
+                                                  : ikChain(model, rig, node);
     if (node < 0 || node >= int(model.nodes.size()))
         return false;
     const double scale = rig.scaleFor(model, pose, node);
     const double tolerance = options.tolerance * scale;
     const double tiny = 1e-4 * scale; // CSP's 1e-4 on lengths, for a model of size 1
-    auto reached = [&] { return length(nodePosition(model, pose, node) - target) <= tolerance; };
+    // What is brought to the target.
+    auto tipIn = [&](const std::vector<Mat4> &g) {
+        return options.grip ? g[std::size_t(node)].point(*options.grip) : g[std::size_t(node)].translationPart();
+    };
+    auto tip = [&] { return tipIn(globalMatrices(model, pose)); };
+    auto reached = [&] { return length(tip() - target) <= tolerance; };
     if (chain.empty())
         return reached();
     for (int it = 0; it < options.iterations; ++it) {
@@ -156,7 +184,7 @@ bool solveIk(const Model &model, const Rig &rig, Pose &pose, int node, const Vec
         for (int j : chain) {
             const std::vector<Mat4> g = globalMatrices(model, pose);
             const Vec3 p = g[std::size_t(j)].translationPart();
-            const Vec3 a = g[std::size_t(node)].translationPart() - p, b = target - p;
+            const Vec3 a = tipIn(g) - p, b = target - p;
             if (length(a) * length(b) < tiny * tiny)
                 continue;
             const Vec3 axis = cross(a, b);
@@ -173,7 +201,7 @@ bool solveIk(const Model &model, const Rig &rig, Pose &pose, int node, const Vec
             }
             // What is left of the turn once limited: taken back if it moves the node the wrong way.
             pose.rotations[std::size_t(j)] = after;
-            const Vec3 moved = nodePosition(model, pose, node) - p;
+            const Vec3 moved = tip() - p;
             const Vec3 done = cross(a, moved);
             if (length(done) > tiny * tiny && dot(normalized(done), n) < 0.1)
                 pose.rotations[std::size_t(j)] = before;
@@ -182,13 +210,14 @@ bool solveIk(const Model &model, const Rig &rig, Pose &pose, int node, const Vec
     return reached();
 }
 
-void aimAt(const Model &model, const Rig &rig, Pose &pose, int node, const Vec3 &target, int rounds)
+void aimAt(const Model &model, const Rig &rig, Pose &pose, int node, const Vec3 &target, int rounds,
+           const std::optional<Vec3> &grip)
 {
     if (node < 0 || node >= int(model.nodes.size()))
         return;
     // The parent, then the bones above it that follow, while each does.
     std::vector<int> bones;
-    for (int n = model.nodes[std::size_t(node)].parent; n >= 0; n = model.nodes[std::size_t(n)].parent) {
+    for (int n = grip ? node : model.nodes[std::size_t(node)].parent; n >= 0; n = model.nodes[std::size_t(n)].parent) {
         if (!isBone(model, n) || (!bones.empty() && !rig.settings[std::size_t(n)].follow))
             break;
         bones.push_back(n);
@@ -202,7 +231,8 @@ void aimAt(const Model &model, const Rig &rig, Pose &pose, int node, const Vec3 
             const int j = bones[i];
             const std::vector<Mat4> g = globalMatrices(model, pose);
             const Vec3 p = g[std::size_t(j)].translationPart();
-            const Vec3 a = g[std::size_t(node)].translationPart() - p, b = target - p;
+            const Vec3 tip = grip ? g[std::size_t(node)].point(*grip) : g[std::size_t(node)].translationPart();
+            const Vec3 a = tip - p, b = target - p;
             const Vec3 axis = cross(a, b);
             if (length(a) * length(b) < tiny * tiny || length(axis) < tiny * tiny)
                 continue;

@@ -3,6 +3,7 @@
 #include "canvas/DragThrottle.h"
 #include "core/document/Document.h"
 #include "core/rig3d/Ik.h"
+#include "core/rig3d/Surface.h"
 
 #include <QElapsedTimer>
 #include <QPointF>
@@ -24,20 +25,21 @@ namespace mothion::canvas {
 
 class ViewTransform;
 
-// The bones of a 3D layer on the canvas (see doc::LayerKind::Model), while it is the current layer, whatever the
-// tool: each joint a dot where the camera of the frame's pose sees it, a line to its parent's. They are posed by
-// dragging, and what a drag changes goes into the cel's Deform key on the frame by the rules of its keys (CelMotion), the
-// first key coming from the first drag; one undo step:
-//  - a joint dragged: inverse kinematics of its limb (rig3d::limbChain(): up to where the skeleton forks, or an anchor)
-//    solved by CCD within the bones' limits (rig3d::solveIk); a root's joint and a pelvis: the model moves;
-//  - Shift+drag on a joint: its parent turns to point it at the pointer (in the plane across the view through the joint),
-//    and the bones above that follow (rig3d::JointSettings::follow) take a share of the turn;
-//  - Ctrl+drag on a joint: its bone twists round itself, a degree each step of the pointer (one way or the other as it
+// Posing a 3D layer on the canvas (see doc::LayerKind::Model), while it is the current layer, whatever the tool. The
+// model is taken hold of by its surface: the part a bone holds (rig3d::surfaceOf()) lights up under the pointer, and a
+// drag on it brings the point taken along with the pointer (in the plane across the view through it). What a drag changes
+// goes into the layer's Deform key on the frame, the first key coming from the first drag; one undo step:
+//  - a bone's part dragged: inverse kinematics of the limb (rig3d::gripChain(): the bone and those above it up to where
+//    the skeleton forks, or an anchor), solved by CCD within the bones' limits; the part of a root or of a pelvis: the
+//    model moves;
+//  - Shift+drag: that bone alone turns (and the bones above that follow, rig3d::JointSettings::follow, share the turn);
+//  - Ctrl+drag: the bone twists round itself, a degree each step of the pointer (one way or the other as it
 //    goes right/down or left/up);
 //  - a drag on nothing (with a tool that does not move cels: not Transform or Move): the camera turns round the model;
 //    Alt+drag: it moves across the view; Ctrl+drag: it comes nearer or goes away.
-// A click chooses a joint; a double click on one asks for its settings (setEditJoint()). In rig mode the chosen joint
-// shows its limit frame: the bone's own axis (red) and the two its bends go toward (green, blue).
+// A click chooses a bone; a double click asks for its settings (setEditJoint()). In rig mode the bones show instead, each
+// joint a dot with a line to its parent's: a click on a dot chooses it, nothing moves, and the chosen joint shows its
+// limit frame: the bone's own axis (red) and the two its bends go toward (green, blue).
 //
 // Each model of the cel also has a diamond below its origin: dragged, the model moves across the view; clicked, it is
 // chosen. Out of rig mode what is chosen, a joint or a model, has a 3D gizmo:
@@ -67,7 +69,11 @@ public:
     bool editable() const;
     bool isDragging() const { return m_drag.has_value(); }
 
-    // The joint (a node of the model) under `docPos`, within kGrab on screen; -1 for none.
+    // The bone (a node of the model) whose part of the surface is under `docPos`; -1 for none.
+    int boneAt(const QPointF &docPos) const;
+    // A point of the document where a bone's part can be taken hold of; for tests.
+    std::optional<QPointF> bonePoint(int node) const;
+    // The joint whose dot (shown in rig mode) is under `docPos`, within kGrab on screen; -1 for none.
     int jointAt(const QPointF &docPos, const ViewTransform &view) const;
     // The model (its place among the cel's) whose diamond is under `docPos`; -1 for none.
     int partAt(const QPointF &docPos, const ViewTransform &view) const;
@@ -129,6 +135,8 @@ private:
     {
         enum class Kind { Aim, Translate, Ik, Twist, Orbit, Pan, Dolly, Place, MoveAxis, TurnAxis, Scale } kind = Kind::Aim;
         int node = -1;
+        std::optional<rig3d::Vec3> grip; // the point of the node's surface taken hold of, in the node's space
+        rig3d::Vec3 gripped;             // and where it was
         int part = -1;                // the model dragged, when it is no joint
         rig3d::Vec3 pivot, axis;      // a handle of the gizmo: where the gizmo was and its axis
         QPointF center, along;        // its middle and its arrow, in view pixels
@@ -145,6 +153,10 @@ private:
         double twistSteps = 0;
     };
     void apply(Drag &drag);
+    // The surface of the model as shown, kept until the pose or the model changes.
+    const rig3d::Surface &surface() const;
+    std::optional<rig3d::SurfaceHit> hitAt(const QPointF &docPos) const;
+    void paintPart(QPainter &painter, const ViewTransform &view, int bone, const QColor &fill) const;
     void publish(const rig3d::Pose &pose);
     void follow(Drag &drag, const QPointF &viewPos);
 
@@ -161,6 +173,14 @@ private:
     doc::CelId m_chosenCel = doc::kNoId;
     std::optional<Drag> m_drag;
     DragThrottle m_throttle;
+    struct Shown
+    {
+        doc::CelId cel = doc::kNoId;
+        doc::ModelRig rig;
+        std::vector<double> pose;
+        rig3d::Surface surface;
+    };
+    mutable Shown m_shown;
     std::function<void()> m_repaint;
     std::function<void(doc::CelId, int)> m_editJoint;
     QElapsedTimer m_lastClick;

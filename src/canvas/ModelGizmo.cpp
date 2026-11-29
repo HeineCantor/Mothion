@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QLineF>
 #include <QPainter>
+#include <QPainterPath>
 
 #include <cmath>
 
@@ -39,24 +40,38 @@ double toSegment(const QPointF &p, const QPointF &a, const QPointF &b)
 
 const QColor kAxisColors[3] = {QColor(230, 60, 60), QColor(60, 190, 80), QColor(70, 120, 240)};
 
-// Brings `node` (whose parent is a bone) from where `start` has it to `target`, in `pose`, which is `start` still: by IK
+// A pelvis: a fork right under the skeleton's root.
+bool isPelvis(const rig3d::Model &model, int node)
+{
+    const int parent = model.nodes[std::size_t(node)].parent;
+    if (parent < 0 || !model.isJoint(parent))
+        return false;
+    const int above = model.nodes[std::size_t(parent)].parent;
+    return !(above >= 0 && model.isJoint(above)) && model.nodes[std::size_t(node)].children.size() > 1;
+}
+
+// Brings `node` (whose parent is a bone), or the point `grip` it carries, from where `start` has it to `target`, in `pose`, which is `start` still: by IK
 // of its limb (rig3d::limbChain()), not of the back and the hips with it.
 void reach(const rig3d::Model &model, const rig3d::Rig &rig, const rig3d::Pose &start, rig3d::Pose &pose, int node,
-           const rig3d::Vec3 &target)
+           const rig3d::Vec3 &target, const std::optional<rig3d::Vec3> &grip = std::nullopt)
 {
-    const rig3d::Vec3 move = target - rig3d::nodePosition(model, start, node);
+    auto tip = [&](const rig3d::Pose &p) {
+        const rig3d::Mat4 g = rig3d::globalMatrices(model, p)[std::size_t(node)];
+        return grip ? g.point(*grip) : g.translationPart();
+    };
+    const rig3d::Vec3 move = target - tip(start);
     const int parent = model.nodes[std::size_t(node)].parent;
     // The pelvis (a fork right under the skeleton's root) is moved itself, and the body with it: turning the root to
     // bring it there would swing everything round.
-    const int above = model.nodes[std::size_t(parent)].parent;
-    if (!(above >= 0 && model.isJoint(above)) && model.nodes[std::size_t(node)].children.size() > 1) {
+    if (!grip && isPelvis(model, node)) {
         const rig3d::Mat4 g = rig3d::globalMatrices(model, start)[std::size_t(parent)];
         pose.translations[std::size_t(node)] += g.linear().inverse() * move;
         return;
     }
     rig3d::IkOptions limb;
     limb.limb = true;
-    auto away = [&](const rig3d::Pose &p) { return rig3d::length(rig3d::nodePosition(model, p, node) - target); };
+    limb.grip = grip;
+    auto away = [&](const rig3d::Pose &p) { return rig3d::length(tip(p) - target); };
     // A straight chain pulled along itself has no way to bend that CCD can find: it stays where it was. Only then it is
     // tried again from a little aside (across the view), and kept if it comes nearer; a drag that CCD follows, if not all
     // the way, keeps CCD's own pose, which changes smoothly as the pointer goes.
@@ -171,6 +186,89 @@ std::optional<QPointF> ModelGizmo::jointPoint(int node) const
         return std::nullopt;
     const auto points = jointPoints(currentPose());
     return std::size_t(node) < points.size() ? points[std::size_t(node)] : std::nullopt;
+}
+
+const rig3d::Surface &ModelGizmo::surface() const
+{
+    const doc::Cel *c = cel();
+    const rig3d::Pose pose = currentPose();
+    std::vector<double> numbers = pose.toNumbers();
+    if (m_shown.cel != c->id() || !(m_shown.rig == c->model()) || m_shown.pose != numbers) {
+        m_shown.cel = c->id();
+        m_shown.rig = c->model();
+        m_shown.pose = std::move(numbers);
+        m_shown.surface = rig3d::surfaceOf(*c->model().model(), pose);
+    }
+    return m_shown.surface;
+}
+
+std::optional<rig3d::SurfaceHit> ModelGizmo::hitAt(const QPointF &docPos) const
+{
+    if (!cel())
+        return std::nullopt;
+    // The ray from the camera's eye through the pointer.
+    const rig3d::Pose pose = currentPose();
+    const QPointF page = onPage(docPos);
+    const rig3d::Vec3 eye = pose.camera.eye();
+    const rig3d::Vec3 through = projection(pose).fromPage(page.x(), page.y(), pose.camera.target);
+    return rig3d::hit(surface(), eye, through - eye);
+}
+
+int ModelGizmo::boneAt(const QPointF &docPos) const
+{
+    const std::optional<rig3d::SurfaceHit> found = hitAt(docPos);
+    return found ? found->bone : -1;
+}
+
+std::optional<QPointF> ModelGizmo::bonePoint(int node) const
+{
+    if (!cel())
+        return std::nullopt;
+    const rig3d::Surface &s = surface();
+    const rig3d::Projection p = projection(currentPose());
+    const QTransform toDoc = toDocument();
+    // The middle of one of its triangles that nothing is in front of: one half way along them, for being in the thick.
+    std::vector<QPointF> found;
+    for (std::size_t i = 0; i < s.triangles.size(); ++i)
+        if (s.bones[i] == node) {
+            rig3d::Vec3 middle;
+            for (std::uint32_t v : s.triangles[i])
+                middle += s.vertices[v] / 3.0;
+            const QPointF at = toDoc.map(toQ(p.toPage(middle)));
+            if (boneAt(at) == node)
+                found.push_back(at);
+        }
+    if (found.empty())
+        return std::nullopt;
+    return found[found.size() / 2];
+}
+
+void ModelGizmo::paintPart(QPainter &painter, const ViewTransform &view, int bone, const QColor &fill) const
+{
+    const rig3d::Surface &s = surface();
+    const rig3d::Pose pose = currentPose();
+    const rig3d::Projection p = projection(pose);
+    const QTransform toView = toDocument() * view.documentToView();
+    const rig3d::Vec3 eye = pose.camera.eye();
+    QPainterPath path;
+    path.setFillRule(Qt::WindingFill);
+    for (std::size_t i = 0; i < s.triangles.size(); ++i) {
+        if (s.bones[i] != bone)
+            continue;
+        const rig3d::Vec3 &a = s.vertices[s.triangles[i][0]], &b = s.vertices[s.triangles[i][1]],
+                          &c = s.vertices[s.triangles[i][2]];
+        if (rig3d::dot(rig3d::cross(b - a, c - a), eye - a) <= 0) // the far side
+            continue;
+        const QPointF corners[3] = {toView.map(toQ(p.toPage(a))), toView.map(toQ(p.toPage(b))), toView.map(toQ(p.toPage(c)))};
+        // All the same way round, or two overlapping would cancel out.
+        const QPointF u = corners[1] - corners[0], v = corners[2] - corners[0];
+        const bool turned = u.x() * v.y() - u.y() * v.x() < 0;
+        path.moveTo(corners[0]);
+        path.lineTo(corners[turned ? 2 : 1]);
+        path.lineTo(corners[turned ? 1 : 2]);
+        path.closeSubpath();
+    }
+    painter.fillPath(path, fill);
 }
 
 int ModelGizmo::jointAt(const QPointF &docPos, const ViewTransform &view) const
@@ -371,15 +469,22 @@ bool ModelGizmo::press(const QPointF &docPos, const ViewTransform &view, Qt::Key
     m_view = &view;
     const rig3d::Model &model = *c->model().model();
     const QPointF at = view.documentToView().map(docPos);
-    int joint = jointAt(docPos, view);
-    const bool onJoint = joint >= 0 && QLineF(at, view.documentToView().map(*jointPoint(joint))).length() <= kOnJoint;
-    const std::optional<Shape> gizmo = onJoint ? std::nullopt : shape(currentPose(), view);
+    // In rig mode the dots are what is pointed at; else the gizmo, then a model's diamond, then the surface.
+    const std::optional<Shape> gizmo = shape(currentPose(), view);
     int axis = -1;
     const Handle handle = gizmo ? handleAt(*gizmo, at, axis) : Handle::None;
     if (handle == Handle::Space) {
         m_world = !m_world;
         m_lastClickJoint = -1;
         return true;
+    }
+    std::optional<rig3d::SurfaceHit> found;
+    int joint = -1;
+    if (m_rig) {
+        joint = jointAt(docPos, view);
+    } else if (handle == Handle::None && partAt(docPos, view) < 0) {
+        found = hitAt(docPos);
+        joint = found ? found->bone : -1;
     }
     Drag drag;
     drag.startPage = drag.nowPage = onPage(docPos);
@@ -428,11 +533,12 @@ bool ModelGizmo::press(const QPointF &docPos, const ViewTransform &view, Qt::Key
         const int parent = model.nodes[std::size_t(joint)].parent;
         if (modifiers & Qt::ControlModifier) {
             drag.kind = Drag::Kind::Twist;
-        } else if (parent < 0 || !model.isJoint(parent)) {
-            drag.kind = Drag::Kind::Translate; // a root: it has no chain
+        } else if (parent < 0 || !model.isJoint(parent) || isPelvis(model, joint)) {
+            drag.kind = Drag::Kind::Translate; // a root or a pelvis: the body moves
         } else {
             drag.kind = modifiers & Qt::ShiftModifier ? Drag::Kind::Aim : Drag::Kind::Ik;
         }
+        drag.gripped = found->point; // (out of rig mode: a bone is taken by its surface)
     } else if (const int part = partAt(docPos, view); part >= 0) {
         m_lastClickJoint = -1;
         m_chosenCel = c->id();
@@ -459,6 +565,10 @@ bool ModelGizmo::press(const QPointF &docPos, const ViewTransform &view, Qt::Key
     if (!c->motion().hasKeys(doc::Channel::Deform))
         m_document->beginFirstKey(c->id(), frame);
     drag.startPose = drag.pose = rig3d::Pose::fromNumbers(model, m_document->document().deformPoseAt(*c, frame));
+    if (drag.node >= 0 && handle == Handle::None) {
+        const rig3d::Mat4 g = rig3d::globalMatrices(model, drag.startPose)[std::size_t(drag.node)];
+        drag.grip = g.affineInverse().point(drag.gripped);
+    }
     m_drag = std::move(drag);
     return true;
 }
@@ -496,7 +606,7 @@ void ModelGizmo::apply(Drag &drag)
         drag.pose = drag.startPose;
         const rig3d::Projection p = projection(drag.startPose);
         const std::vector<rig3d::Mat4> g = rig3d::globalMatrices(model, drag.startPose);
-        const rig3d::Vec3 at = g[std::size_t(drag.node)].translationPart();
+        const rig3d::Vec3 at = drag.grip ? drag.gripped : g[std::size_t(drag.node)].translationPart();
         const rig3d::Vec3 move = p.fromPage(drag.nowPage.x(), drag.nowPage.y(), at)
                                  - p.fromPage(drag.startPage.x(), drag.startPage.y(), at);
         // Into the parent's space (the node's place is told there).
@@ -512,12 +622,14 @@ void ModelGizmo::apply(Drag &drag)
         // From the pose the drag began with each time: where the pointer is says where the bones are, whatever way it went.
         drag.pose = drag.startPose;
         const rig3d::Projection p = projection(drag.startPose);
-        const rig3d::Vec3 at = rig3d::nodePosition(model, drag.startPose, drag.node);
-        const rig3d::Vec3 target = p.fromPage(drag.nowPage.x(), drag.nowPage.y(), at);
+        // The point taken goes as far as the pointer went, at its depth.
+        const rig3d::Vec3 target = drag.gripped
+                                   + (p.fromPage(drag.nowPage.x(), drag.nowPage.y(), drag.gripped)
+                                      - p.fromPage(drag.startPage.x(), drag.startPage.y(), drag.gripped));
         if (drag.kind == Drag::Kind::Ik)
-            reach(model, rig, drag.startPose, drag.pose, drag.node, target);
+            reach(model, rig, drag.startPose, drag.pose, drag.node, target, drag.grip);
         else
-            rig3d::aimAt(model, rig, drag.pose, drag.node, target);
+            rig3d::aimAt(model, rig, drag.pose, drag.node, target, 2, drag.grip);
         break;
     }
     case Drag::Kind::Twist:
@@ -686,21 +798,24 @@ void ModelGizmo::cancel()
 
 bool ModelGizmo::hover(const QPointF &docPos, const ViewTransform &view)
 {
-    const int joint = editable() ? jointAt(docPos, view) : -1;
-    int axis = -1, part = -1;
+    int joint = -1, axis = -1, part = -1;
     Handle handle = Handle::None;
     if (editable()) {
         const QPointF at = view.documentToView().map(docPos);
-        const bool onJoint = joint >= 0 && QLineF(at, view.documentToView().map(*jointPoint(joint))).length() <= kOnJoint;
-        if (const std::optional<Shape> s = onJoint ? std::nullopt : shape(currentPose(), view))
-            handle = handleAt(*s, at, axis);
-        if (handle == Handle::None && joint < 0)
-            part = partAt(docPos, view);
+        if (m_rig) {
+            joint = jointAt(docPos, view);
+        } else {
+            if (const std::optional<Shape> s = shape(currentPose(), view))
+                handle = handleAt(*s, at, axis);
+            if (handle == Handle::None)
+                part = partAt(docPos, view);
+            if (handle == Handle::None && part < 0)
+                joint = boneAt(docPos);
+        }
     }
-    const int shownJoint = handle == Handle::None ? joint : -1;
-    if (shownJoint == m_hovered && handle == m_hoveredHandle && axis == m_hoveredAxis && part == m_hoveredPart)
+    if (joint == m_hovered && handle == m_hoveredHandle && axis == m_hoveredAxis && part == m_hoveredPart)
         return false;
-    m_hovered = shownJoint;
+    m_hovered = joint;
     m_hoveredHandle = handle;
     m_hoveredAxis = axis;
     m_hoveredPart = part;
@@ -721,10 +836,22 @@ void ModelGizmo::paint(QPainter &painter, const ViewTransform &view) const
     const QColor accent = m_rig ? QColor(64, 196, 120) : QColor(255, 150, 60);
     const QColor ink = editable() ? accent : accent.darker(160);
     const int chosen = chosenJoint();
-    // The bones: from each joint to its parent's.
+    // Out of rig mode: the parts of the surface under the pointer and chosen (not while dragged).
+    if (!m_rig && !(m_drag && m_drag->moved)) {
+        QColor fill = ink;
+        if (chosen >= 0) {
+            fill.setAlpha(90);
+            paintPart(painter, view, chosen, fill);
+        }
+        if (m_hovered >= 0 && m_hovered != chosen) {
+            fill.setAlpha(60);
+            paintPart(painter, view, m_hovered, fill);
+        }
+    }
+    // The bones, in rig mode: from each joint to its parent's.
     for (std::size_t n = 0; n < points.size(); ++n) {
         const int parent = model.nodes[n].parent;
-        if (!points[n] || parent < 0 || !points[std::size_t(parent)])
+        if (!m_rig || !points[n] || parent < 0 || !points[std::size_t(parent)])
             continue;
         const QPointF a = view.documentToView().map(*points[std::size_t(parent)]), b = view.documentToView().map(*points[n]);
         painter.setPen(QPen(Qt::white, 3.0));
@@ -751,7 +878,7 @@ void ModelGizmo::paint(QPainter &painter, const ViewTransform &view) const
         }
     }
     for (std::size_t n = 0; n < points.size(); ++n) {
-        if (!points[n])
+        if (!m_rig || !points[n])
             continue;
         const bool hot = int(n) == m_hovered || int(n) == chosen;
         const bool anchored = n < c->model().joints.size() && c->model().joints[n].anchor;

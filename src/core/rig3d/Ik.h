@@ -3,6 +3,7 @@
 #include "core/rig3d/JointLimit.h"
 #include "core/rig3d/Pose.h"
 
+#include <optional>
 #include <vector>
 
 // Posing a model by dragging its bones: inverse kinematics (CCD), aiming a bone, twisting one.
@@ -29,12 +30,19 @@ std::vector<int> ikChain(const Model &model, const Rig &rig, int node);
 // do not count). The parent is always in it, unless anchored.
 std::vector<int> limbChain(const Model &model, const Rig &rig, int node);
 
+// The bones IK turns to bring somewhere a point carried by `node`: the node itself, then those above it up to the first
+// one that is anchored, is no bone or forks (see limbChain()). None if the node is anchored.
+std::vector<int> gripChain(const Model &model, const Rig &rig, int node);
+
 struct IkOptions
 {
     int iterations = 24; // CCD sweeps of the whole chain at most
     // Stops once the node is this near the target (times the rig's scale).
     double tolerance = 1e-4;
     bool limb = false; // the chain is limbChain(), not ikChain()
+    // What is brought to the target is not the node's start but this point carried by it (in the node's space), as when
+    // the surface of its bone is taken hold of: then the chain is gripChain().
+    std::optional<Vec3> grip;
 };
 
 // CCD (cyclic coordinate descent): over and over, each bone of the chain from the tip to the root is turned round its
@@ -48,7 +56,10 @@ bool solveIk(const Model &model, const Rig &rig, Pose &pose, int node, const Vec
 // the parent through the target), and the bones above it that `follow` (each while the one below does) share the turn:
 // from the top down each takes 1/n of the angle still left (n: the bones still to turn), so the parent, last, points
 // the node at the target. Over `rounds` rounds; within their limits.
-void aimAt(const Model &model, const Rig &rig, Pose &pose, int node, const Vec3 &target, int rounds = 2);
+// With a `grip` (a point carried by the node, in its space) it is that point that is pointed at the target, the node
+// itself turning, and the bones above it that follow.
+void aimAt(const Model &model, const Rig &rig, Pose &pose, int node, const Vec3 &target, int rounds = 2,
+           const std::optional<Vec3> &grip = std::nullopt);
 
 // The node turned round its own bone (the x of its limit frame) by `radians`, within its limits.
 void twistNode(const Model &model, const Rig &rig, Pose &pose, int node, double radians);

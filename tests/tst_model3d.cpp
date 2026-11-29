@@ -324,34 +324,43 @@ private slots:
         auto tipNow = [&] { return *gizmo.jointPoint(3); };
         const rig3d::Model &model = *controller.document().cel(id)->model().model();
 
-        // A drag on the tip: IK, a key on the frame, the tip where the pointer went.
+        // Each part of the surface is its bone's.
+        for (int bone : {0, 1, 2})
+            QCOMPARE(gizmo.boneAt(gizmo.bonePoint(bone).value()), bone);
+        QCOMPARE(gizmo.boneAt(QPointF(60, 60)), -1);
+
+        // A drag on the forearm near its end: IK, a key on the frame, what was taken where the pointer went.
         controller.setCurrentFrame(3);
-        const QPointF tip = tipNow();
+        const QPointF tip = tipNow() + (*gizmo.jointPoint(2) - tipNow()) * 0.1;
+        const QPointF end = tipNow();
         const QPointF root = *gizmo.jointPoint(0);
-        const QPointF target = root + (tip - root) * 0.5 + QPointF((tip - root).y() * -0.4, 0);
+        const QPointF target = root + (tip - root) * 0.6 + QPointF((tip - root).y() * -0.4, 0);
         drag(tip, target);
         const doc::Cel *cel = controller.document().cel(id);
         QVERIFY(cel->motion().keyAt(doc::Channel::Deform, 3));
-        QVERIFY2(QLineF(tipNow(), target).length() < 3,
-                 qPrintable(QString("tip at %1,%2, wanted %3,%4").arg(tipNow().x()).arg(tipNow().y()).arg(target.x()).arg(target.y())));
+        QCOMPARE(gizmo.boneAt(target), 2);
+        QVERIFY(QLineF(tipNow(), target).length() < QLineF(tip, end).length() + 12);
         controller.undo();
         QVERIFY(!controller.document().cel(id)->motion().hasKeys(doc::Channel::Deform));
-        QVERIFY(QLineF(tipNow(), tip).length() < 0.5);
+        QVERIFY(QLineF(tipNow(), end).length() < 0.5);
 
-        // Shift+drag on the tip: only its parent turns, pointing it at the pointer.
+        // Shift+drag on the forearm: it alone turns, pointing what was taken at the pointer.
         const QPointF lower = *gizmo.jointPoint(2);
         const QPointF aside = lower + QPointF(QLineF(lower, tip).length(), 0);
+        QCOMPARE(gizmo.boneAt(tip), 2);
         drag(tip, aside, Qt::ShiftModifier);
         rig3d::Pose pose = rig3d::Pose::fromNumbers(model, controller.document().deformPoseAt(*controller.document().cel(id), 3));
         QVERIFY(std::abs(rig3d::dot(pose.rotations[1], model.nodes[1].rotation)) > 1 - 1e-12); // the upper arm stays
         QVERIFY(std::abs(rig3d::dot(pose.rotations[2], model.nodes[2].rotation)) < 0.99);      // the forearm turned
         const QPointF now = tipNow();
-        QVERIFY(std::abs(now.y() - lower.y()) < 3 && now.x() > lower.x());
+        QVERIFY(std::abs(now.y() - lower.y()) < 20 && now.x() > lower.x());
+        QCOMPARE(gizmo.boneAt(aside), 2);
 
-        // Ctrl+drag on a joint: it twists round its bone (the joint stays where it is).
+        // Ctrl+drag on a bone: it twists round itself (its joint stays where it is).
         const QPointF upper = *gizmo.jointPoint(1);
         const rig3d::Quat before = pose.rotations[1];
-        drag(upper, upper + QPointF(40, 30), Qt::ControlModifier);
+        const QPointF onUpper = gizmo.bonePoint(1).value();
+        drag(onUpper, onUpper + QPointF(40, 30), Qt::ControlModifier);
         pose = rig3d::Pose::fromNumbers(model, controller.document().deformPoseAt(*controller.document().cel(id), 3));
         QVERIFY(std::abs(rig3d::dot(pose.rotations[1], before)) < 1 - 1e-6);
         QVERIFY(QLineF(*gizmo.jointPoint(1), upper).length() < 0.5);
@@ -505,21 +514,21 @@ private slots:
         QVERIFY(gizmo.worldAxes());
 
         // A joint: its arrow moves it by IK along the world's x.
-        const QPoint tip = at(*gizmo.jointPoint(3));
-        QTest::mouseClick(&canvas, Qt::LeftButton, {}, tip);
-        QCOMPARE(gizmo.chosenJoint(), 3);
+        auto on = [&](int bone) { return at(gizmo.bonePoint(bone).value()); };
+        QTest::mouseClick(&canvas, Qt::LeftButton, {}, on(2));
+        QCOMPARE(gizmo.chosenJoint(), 2);
         QCOMPARE(gizmo.chosenPart(), -1);
         QVERIFY(!gizmo.handlePoint(Handle::Scale, 0, canvas.view()));
-        const QPointF before = *gizmo.jointPoint(3);
+        const QPointF before = *gizmo.jointPoint(2);
         const QPoint down = handle(Handle::Arrow, 1);
         drag(down, down + QPoint(0, 60));
-        const QPointF after = *gizmo.jointPoint(3);
+        const QPointF after = *gizmo.jointPoint(2);
         QVERIFY(after.y() > before.y() + 20);
         QVERIFY(std::abs(posed().placements[0].translation.y) < 1e-9); // the bones moved, not the model
         controller.undo();
 
         // Out of sight while a joint is dragged by itself, there while one of its handles is.
-        const QPoint joint = at(*gizmo.jointPoint(3));
+        const QPoint joint = on(2);
         QTest::mousePress(&canvas, Qt::LeftButton, {}, joint);
         QVERIFY(gizmo.gizmoShown()); // not yet moved
         QTest::mouseMove(&canvas, joint + QPoint(40, 30));
@@ -535,7 +544,8 @@ private slots:
         controller.undo();
 
         // A ring of a joint turns that bone alone.
-        QTest::mouseClick(&canvas, Qt::LeftButton, {}, at(*gizmo.jointPoint(1)));
+        QTest::mouseClick(&canvas, Qt::LeftButton, {}, on(1));
+        QCOMPARE(gizmo.chosenJoint(), 1);
         const rig3d::Pose rest = posed();
         const QPoint bend = handle(Handle::Ring, 2);
         drag(bend, bend + QPoint(30, 30));
@@ -553,7 +563,7 @@ private slots:
         QCOMPARE(cel()->motion().hasKeys(doc::Channel::Deform), keys);
         QVERIFY(cel()->motion() == motion);
         // The same with a tool that moves cels, whose press it is.
-        QTest::mouseClick(&canvas, Qt::LeftButton, {}, at(*gizmo.jointPoint(2)));
+        QTest::mouseClick(&canvas, Qt::LeftButton, {}, on(2));
         QCOMPARE(gizmo.chosenJoint(), 2);
         state.setActiveTool(tools::ToolId::Move);
         QTest::mouseClick(&canvas, Qt::LeftButton, {}, QPoint(20, 20));
