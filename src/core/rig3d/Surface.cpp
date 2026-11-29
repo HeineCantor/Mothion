@@ -3,14 +3,47 @@
 #include "core/rig3d/Skinning.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <string>
 
 namespace mothion::rig3d {
+
+namespace {
+
+// For each node, the bone its part of the surface is taken as: itself, but for the bones of a palm, taken as their hand.
+// A palm bone is one named "palm" or "metacarpal" (not the thumb's, whose metacarpal bends like a finger) hung, through
+// other such bones or not, from one named "hand" or "wrist".
+std::vector<int> takenAs(const Model &model)
+{
+    auto named = [&](int n, std::initializer_list<const char *> words) {
+        std::string name = model.nodes[std::size_t(n)].name;
+        for (char &c : name)
+            c = char(std::tolower(static_cast<unsigned char>(c)));
+        return std::any_of(words.begin(), words.end(), [&](const char *w) { return name.find(w) != std::string::npos; });
+    };
+    auto palm = [&](int n) { return named(n, {"palm", "metacarpal"}) && !named(n, {"thumb"}); };
+    std::vector<int> out(model.nodes.size());
+    for (std::size_t n = 0; n < out.size(); ++n) {
+        out[n] = int(n);
+        if (!palm(int(n)))
+            continue;
+        int up = model.nodes[n].parent;
+        while (up >= 0 && palm(up) && !named(up, {"hand", "wrist"}))
+            up = model.nodes[std::size_t(up)].parent;
+        if (up >= 0 && named(up, {"hand", "wrist"}) && model.isJoint(up))
+            out[n] = up;
+    }
+    return out;
+}
+
+} // namespace
 
 Surface surfaceOf(const Model &model, const Pose &pose)
 {
     Surface out;
     const std::vector<int> joints = model.joints();
+    const std::vector<int> as = takenAs(model);
     auto isBone = [&](int n) { return std::binary_search(joints.begin(), joints.end(), n); };
     // The nodes that carry each mesh, in the order posedMeshes() goes through them.
     std::vector<int> carriers;
@@ -30,25 +63,26 @@ Surface surfaceOf(const Model &model, const Pose &pose)
         int carried = carriers[i];
         while (carried >= 0 && !isBone(carried))
             carried = model.nodes[std::size_t(carried)].parent;
-        std::vector<std::pair<int, float>> held; // the weight on the triangle of each of the skin's bones
+        std::vector<std::pair<int, float>> held; // the weight on the triangle of each bone
         for (std::size_t t = 0; t + 2 < prim.indices.size(); t += 3) {
             const std::array<std::uint32_t, 3> corners{prim.indices[t], prim.indices[t + 1], prim.indices[t + 2]};
-            int bone = carried;
+            int bone = carried >= 0 ? as[std::size_t(carried)] : -1;
             if (skin) {
                 held.clear();
                 for (std::uint32_t v : corners)
                     for (std::uint32_t k = prim.weights.offsets[v]; k < prim.weights.offsets[v + 1]; ++k) {
-                        const int j = prim.weights.joint[k];
-                        auto it = std::find_if(held.begin(), held.end(), [j](const auto &h) { return h.first == j; });
+                        const std::size_t j = prim.weights.joint[k];
+                        if (j >= skin->joints.size())
+                            continue;
+                        const int taken = as[std::size_t(skin->joints[j])];
+                        auto it = std::find_if(held.begin(), held.end(), [taken](const auto &h) { return h.first == taken; });
                         if (it == held.end())
-                            it = held.insert(held.end(), {j, 0.0f});
+                            it = held.insert(held.end(), {taken, 0.0f});
                         it->second += prim.weights.weight[k];
                     }
                 const auto most = std::max_element(held.begin(), held.end(),
                                                    [](const auto &a, const auto &b) { return a.second < b.second; });
-                bone = most != held.end() && std::size_t(most->first) < skin->joints.size()
-                           ? skin->joints[std::size_t(most->first)]
-                           : -1;
+                bone = most != held.end() ? most->first : -1;
             }
             out.triangles.push_back({base + corners[0], base + corners[1], base + corners[2]});
             out.bones.push_back(bone);

@@ -21,7 +21,9 @@ the canvas side is `src/canvas/ModelRenderer.*` and `src/canvas/ModelGizmo.*`. T
   is not left on the frame: it makes a key there, so each drag is its own undo step. The cel's own position, rotation and scale keys still
   move the whole cel.
 - **Posing** (any tool, out of rig mode). The model is taken by its surface: the part a bone holds (the triangles it
-  weighs most) lights up under the pointer, and a drag on it brings the point taken along with the pointer. Each drag
+  weighs most) lights up under the pointer, and a drag on it brings the point taken along with the pointer. The bones
+  of a palm (named *palm* or *metacarpal*, under a *hand* or *wrist*; not the thumb's) count as their hand; in rig mode
+  they still have their own dots. Each drag
   goes into the layer's Deform key on the current frame and is one undo step:
   - drag a part: IK of its limb. The chain is that bone and those above it up to where the skeleton forks (chest,
     pelvis) or to the first *Anchor*. The part of a root or of a pelvis moves the model;

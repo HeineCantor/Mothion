@@ -93,6 +93,22 @@ private slots:
         QVERIFY(!hit(s, {1, 1, 5}, {0, 0, -1}));
     }
 
+    // The bones of a palm are taken as their hand (by name); a thumb's metacarpal and a palm with no hand are not.
+    void palmIsTakenAsTheHand()
+    {
+        Model m = *loadGltf(rig3d_fixture::armGltf(false), nullptr);
+        auto boneAt = [&](const std::string &first, const std::string &second, const std::string &third) {
+            m.nodes[0].name = first;
+            m.nodes[1].name = second;
+            m.nodes[2].name = third;
+            return hit(surfaceOf(m, Pose::rest(m)), {0.02, 2.7, 5}, {0, 0, -1})->bone;
+        };
+        QCOMPARE(boneAt("forearm.L", "hand.L", "palm.01.L"), 1);
+        QCOMPARE(boneAt("hand_l", "palm_a", "index_metacarpal_l"), 0); // through another of the palm
+        QCOMPARE(boneAt("forearm.L", "hand.L", "thumb_metacarpal_l"), 2);
+        QCOMPARE(boneAt("forearm.L", "upper", "palm.01.L"), 2);
+    }
+
     // A point carried by a bone brought to a target: by IK of the bone and those above, or by turning it alone.
     void gripBroughtToATarget()
     {

@@ -17,7 +17,8 @@ struct Surface
     std::vector<int> bones;                              // for each triangle: its bone (a node), -1 for none
 };
 
-// A skinned triangle belongs to the bone with the most weight on its corners; one of a mesh no skin bends, to the node
+// A skinned triangle belongs to the bone with the most weight on its corners (the bones of a palm counting as their
+// hand, which is what one means to take there); one of a mesh no skin bends, to the node
 // that carries it, or the nearest above it that is a bone.
 Surface surfaceOf(const Model &model, const Pose &pose);
 
