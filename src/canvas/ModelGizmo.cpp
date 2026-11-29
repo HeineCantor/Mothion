@@ -39,6 +39,37 @@ double toSegment(const QPointF &p, const QPointF &a, const QPointF &b)
 
 const QColor kAxisColors[3] = {QColor(230, 60, 60), QColor(60, 190, 80), QColor(70, 120, 240)};
 
+// Brings `node` (whose parent is a bone) from where `start` has it to `target`, in `pose`, which is `start` still: by IK
+// of its limb (rig3d::limbChain()), not of the back and the hips with it.
+void reach(const rig3d::Model &model, const rig3d::Rig &rig, const rig3d::Pose &start, rig3d::Pose &pose, int node,
+           const rig3d::Vec3 &target)
+{
+    const rig3d::Vec3 move = target - rig3d::nodePosition(model, start, node);
+    const int parent = model.nodes[std::size_t(node)].parent;
+    // The pelvis (a fork right under the skeleton's root) is moved itself, and the body with it: turning the root to
+    // bring it there would swing everything round.
+    const int above = model.nodes[std::size_t(parent)].parent;
+    if (!(above >= 0 && model.isJoint(above)) && model.nodes[std::size_t(node)].children.size() > 1) {
+        const rig3d::Mat4 g = rig3d::globalMatrices(model, start)[std::size_t(parent)];
+        pose.translations[std::size_t(node)] += g.linear().inverse() * move;
+        return;
+    }
+    rig3d::IkOptions limb;
+    limb.limb = true;
+    auto away = [&](const rig3d::Pose &p) { return rig3d::length(rig3d::nodePosition(model, p, node) - target); };
+    // A straight chain pulled along itself has no way to bend that CCD can find: it stays where it was. Only then it is
+    // tried again from a little aside (across the view), and kept if it comes nearer; a drag that CCD follows, if not all
+    // the way, keeps CCD's own pose, which changes smoothly as the pointer goes.
+    if (rig3d::solveIk(model, rig, pose, node, target, limb) || away(pose) <= 0.99 * rig3d::length(move))
+        return;
+    const rig3d::Vec3 side = rig3d::normalized(rig3d::cross(move, start.camera.eye() - (target - move)));
+    rig3d::Pose bent = start;
+    rig3d::solveIk(model, rig, bent, node, target + side * (0.25 * rig3d::length(move)), limb);
+    rig3d::solveIk(model, rig, bent, node, target, limb);
+    if (away(bent) < away(pose) - 1e-3 * rig.scaleFor(model, bent, node))
+        pose = std::move(bent);
+}
+
 } // namespace
 
 ModelGizmo::ModelGizmo(document::DocumentController *document)
@@ -484,7 +515,7 @@ void ModelGizmo::apply(Drag &drag)
         const rig3d::Vec3 at = rig3d::nodePosition(model, drag.startPose, drag.node);
         const rig3d::Vec3 target = p.fromPage(drag.nowPage.x(), drag.nowPage.y(), at);
         if (drag.kind == Drag::Kind::Ik)
-            rig3d::solveIk(model, rig, drag.pose, drag.node, target);
+            reach(model, rig, drag.startPose, drag.pose, drag.node, target);
         else
             rig3d::aimAt(model, rig, drag.pose, drag.node, target);
         break;
@@ -509,36 +540,14 @@ void ModelGizmo::apply(Drag &drag)
             break;
         }
         const int parent = model.nodes[std::size_t(drag.node)].parent;
-        // The pelvis (a fork right under the skeleton's root) is moved itself, and the body with it: turning the root to
-        // bring it there would swing everything round.
-        const int above2 = parent >= 0 ? model.nodes[std::size_t(parent)].parent : -1;
-        const bool pelvis = parent >= 0 && model.isJoint(parent) && !(above2 >= 0 && model.isJoint(above2))
-                            && model.nodes[std::size_t(drag.node)].children.size() > 1;
-        if (parent >= 0 && model.isJoint(parent) && !pelvis) {
-            rig3d::IkOptions limb;
-            limb.limb = true; // the arrow moves the limb, not the back and the hips with it
-            const rig3d::Vec3 target = drag.pivot + move;
-            auto away = [&](const rig3d::Pose &pose) {
-                return rig3d::length(rig3d::nodePosition(model, pose, drag.node) - target);
-            };
-            // A straight chain pulled along itself has no way to bend that CCD can find: it stays where it was. Only
-            // then it is tried again from a little aside (across the view), and kept if it comes nearer; a drag that CCD
-            // follows, if not all the way, keeps CCD's own pose, which changes smoothly as the pointer goes.
-            if (!rig3d::solveIk(model, rig, drag.pose, drag.node, target, limb)
-                && away(drag.pose) > 0.99 * rig3d::length(move)) {
-                const rig3d::Vec3 side = rig3d::normalized(rig3d::cross(move, drag.startPose.camera.eye() - drag.pivot));
-                rig3d::Pose bent = drag.startPose;
-                rig3d::solveIk(model, rig, bent, drag.node, target + side * (0.25 * rig3d::length(move)), limb);
-                rig3d::solveIk(model, rig, bent, drag.node, target, limb);
-                if (away(bent) < away(drag.pose) - 1e-3 * rig.scaleFor(model, bent, drag.node))
-                    drag.pose = std::move(bent);
-            }
-        } else {
+        if (parent < 0 || !model.isJoint(parent)) {
             const std::vector<rig3d::Mat4> g = rig3d::globalMatrices(model, drag.startPose);
             const rig3d::Mat4 above = parent >= 0 ? g[std::size_t(parent)]
                                                   : drag.startPose.placements[std::size_t(model.partOf(drag.node))].matrix();
             drag.pose.translations[std::size_t(drag.node)] += above.linear().inverse() * move;
+            break;
         }
+        reach(model, rig, drag.startPose, drag.pose, drag.node, drag.pivot + move);
         break;
     }
     case Drag::Kind::TurnAxis: {

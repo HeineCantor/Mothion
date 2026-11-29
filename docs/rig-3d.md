@@ -22,16 +22,14 @@ the canvas side is `src/canvas/ModelRenderer.*` and `src/canvas/ModelGizmo.*`. T
   move the whole cel.
 - **Posing** (any tool, out of rig mode). Each drag goes into the cel's Deform key on the current frame, following the
   rules of its keys, and is one undo step:
-  - drag a joint: IK, with the chain from that joint up to the root (or to the first *Anchor*). Dragging a root joint
-    moves the model;
+  - drag a joint: IK of its limb. The chain goes from that joint up to where the skeleton forks (chest, pelvis) or to
+    the first *Anchor*, so a hand moves the arm only. A root joint and a pelvis move the model;
   - **Shift**+drag a joint: its parent turns to point it at the pointer. Bones above it marked *Follow* share the turn;
   - **Ctrl**+drag a joint: its bone twists round itself, one degree per pointer step;
   - drag on nothing: the camera orbits round the model. **Alt**+drag pans and **Ctrl**+drag dollies. This is off
     while Transform or Move is the tool, so they still move the cel as a flat picture.
 - **The 3D gizmo** (hidden while a joint, a model or the camera is dragged by itself): a click on a joint, or on a model's diamond (below its origin), chooses it and shows the gizmo.
-  - Arrows move a joint along an axis by IK of its limb: the chain stops where the skeleton forks (chest, pelvis)
-    or at an anchor, so a hand moves the arm only. A root joint and a pelvis simply move. On a model they
-    move the whole model.
+  - Arrows move a joint along an axis, with the same IK as a drag. On a model they move the whole model.
   - Rings turn the bone (within its limits) or the model round an axis.
   - The square scales a model.
   - The **Local/World** tag switches between the bone's limit-frame axes (or the model's) and the world's.
@@ -136,7 +134,8 @@ direction *v*) and a **twist** round x before it: `R = swing(v) · twist(θ)`.
 4. if the joint is limited, apply CSP's rejection test: if what is left of the turn moves the tip about an axis whose
    cosine with the asked axis is below 0.1, the step is taken back.
 
-The chain is the dragged joint's parent and up, to the root or to the first **anchor**, and never past a node that is
+The solver's chain is the dragged joint's parent and up, to the root or to the first **anchor** (the canvas cuts
+it at the limb, `limbChain`), and never past a node that is
 not a bone of a skin (an "Armature" node). The CSP driver's habit of solving every other mouse event, and its
 multi-effector reconciliation, are not reproduced: here there is one effector, solved from the pose the drag started
 with on every event, so the result depends only on where the pointer is.

@@ -28,8 +28,8 @@ class ViewTransform;
 // tool: each joint a dot where the camera of the frame's pose sees it, a line to its parent's. They are posed by
 // dragging, and what a drag changes goes into the cel's Deform key on the frame by the rules of its keys (CelMotion), the
 // first key coming from the first drag; one undo step:
-//  - a joint dragged: inverse kinematics, the chain from it up to the root (or an anchor) solved by CCD within the
-//    bones' limits (rig3d::solveIk); a root's joint: the model moves;
+//  - a joint dragged: inverse kinematics of its limb (rig3d::limbChain(): up to where the skeleton forks, or an anchor)
+//    solved by CCD within the bones' limits (rig3d::solveIk); a root's joint and a pelvis: the model moves;
 //  - Shift+drag on a joint: its parent turns to point it at the pointer (in the plane across the view through the joint),
 //    and the bones above that follow (rig3d::JointSettings::follow) take a share of the turn;
 //  - Ctrl+drag on a joint: its bone twists round itself, a degree each step of the pointer (one way or the other as it
@@ -41,8 +41,7 @@ class ViewTransform;
 //
 // Each model of the cel also has a diamond below its origin: dragged, the model moves across the view; clicked, it is
 // chosen. Out of rig mode what is chosen, a joint or a model, has a 3D gizmo:
-//  - an arrow for each axis: the joint moves along it by IK of its limb (rig3d::limbChain(); a root's joint, a pelvis
-//    and a model simply move);
+//  - an arrow for each axis: the joint moves along it as dragged (the same IK; a model simply moves);
 //  - a ring round each axis: the bone (within its limits), or the model, turns round it;
 //  - for a model, a square: it scales as the pointer goes away from the gizmo's middle or comes toward it.
 // The axes are the bone's own (those of its limit frame) or the model's, or the world's: the "Local"/"World" tag by the
