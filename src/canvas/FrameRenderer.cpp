@@ -34,7 +34,7 @@ bool shows(const doc::Layer &layer, bool guides)
 // A tile of a layer as it shows: through the layer's mask, where it has pixels. The mask is black and white: a pixel of
 // it that is white (or not there) lets the layer through, a black one does not, a gray one lets that much through.
 // Without a mask over the tile the tile's own memory is wrapped, not copied.
-QImage layerTile(const doc::Layer &layer, const doc::TileCoord &coord, const doc::Tile &tile)
+QImage maskedTile(const doc::Layer &layer, const doc::TileCoord &coord, const doc::Tile &tile)
 {
     const doc::TilePtr mask = layer.mask ? layer.mask->tile(coord) : nullptr;
     if (!mask)
@@ -49,6 +49,25 @@ QImage layerTile(const doc::Layer &layer, const doc::TileCoord &coord, const doc
         const unsigned show = std::min(255u, 255u - (m >> 24) + gray);
         dst[i] = (((((s >> 24) * show + 127) / 255) << 24) | ((((s >> 16) & 0xff) * show + 127) / 255) << 16 |
                   ((((s >> 8) & 0xff) * show + 127) / 255) << 8 | ((s & 0xff) * show + 127) / 255);
+    }
+    return out;
+}
+
+// The tile as the layer shows it: through its mask, and in its color when the layer is tinted (the opacity of each pixel
+// kept, whatever it was drawn in).
+QImage layerTile(const doc::Layer &layer, const doc::TileCoord &coord, const doc::Tile &tile)
+{
+    QImage image = maskedTile(layer, coord, tile);
+    if (!layer.properties.tinted || layer.kind == doc::LayerKind::Perspective)
+        return image;
+    const std::uint32_t tint = layer.properties.tint;
+    const unsigned r = (tint >> 16) & 0xff, g = (tint >> 8) & 0xff, b = tint & 0xff;
+    QImage out(doc::kTileSize, doc::kTileSize, QImage::Format_ARGB32_Premultiplied);
+    auto *dst = reinterpret_cast<doc::Pixel *>(out.bits());
+    const auto *src = reinterpret_cast<const doc::Pixel *>(image.constBits());
+    for (int i = 0; i < doc::kTilePixels; ++i) {
+        const unsigned a = src[i] >> 24;
+        dst[i] = (a << 24) | (((r * a + 127) / 255) << 16) | (((g * a + 127) / 255) << 8) | ((b * a + 127) / 255);
     }
     return out;
 }

@@ -1,5 +1,8 @@
 // Tests for the UI layer: the panels: layers, brush size, color sets, tool properties.
 
+#include <QTemporaryDir>
+#include "canvas/FrameRenderer.h"
+#include "io/ProjectFile.h"
 #include "test_common.h"
 #include <QInputDialog>
 #include "ui/panels/PressureCurveEditor.h"
@@ -1057,7 +1060,9 @@ private slots:
         controller.chooseCel(controller.currentCel()); // the cel's row, as chosen in the timeline
         QCoreApplication::processEvents();
         for (auto *button : panel.findChildren<QToolButton *>()) // no menu offers a kind of cel (a time layer's: of layer)
-            QVERIFY2(!button->menu() || button->objectName() == QStringLiteral("addTimeLayer"), qPrintable(button->toolTip()));
+            QVERIFY2(!button->menu() || button->objectName() == QStringLiteral("addTimeLayer")
+                         || button->objectName() == QStringLiteral("layerColor"), // (its menu: the color)
+                     qPrintable(button->toolTip()));
         QVERIFY(panel.findChild<QToolButton *>(QStringLiteral("addLayer")));
         QVERIFY(panel.findChild<QToolButton *>(QStringLiteral("addPerspective")));
         const int cels = controller.document().celCount();
@@ -1083,6 +1088,75 @@ private slots:
 
     // The clip button (in the row of the mask ones): a raster layer with another below it is clipped to it, and let go of
     // again; the button shows the state; one undo step; nothing for the bottom layer.
+    // The layer color: a toggle that shows the layer's pixels in one color (blue by default), keeping their opacity; only
+    // what is shown changes; one undo step; saved with the project.
+    void aLayerCanBeShownInOneColor()
+    {
+        document::DocumentController controller;
+        ui::LayersPanel panel(&controller);
+        panel.resize(320, 600);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        QImage red(20, 20, QImage::Format_ARGB32);
+        red.fill(Qt::red);
+        controller.importImage(red, QStringLiteral("x"));
+        QCoreApplication::processEvents();
+        auto *tree = panel.findChild<QTreeWidget *>();
+        auto *tint = panel.findChild<QToolButton *>(QStringLiteral("layerColor"));
+        QVERIFY(tint && tint->isCheckable());
+        const doc::LayerId layer = controller.currentDrawing()->layers[0].id;
+        tree->setCurrentItem(panel.celItem(controller.currentCel()));
+        QVERIFY(!tint->isEnabled()); // a cel is not a layer
+        tree->setCurrentItem(panel.layerItem(layer));
+        QVERIFY(tint->isEnabled() && !tint->isChecked());
+        // Where the picture is on the page: its middle.
+        const QPoint at = [&] {
+            const std::vector<doc::TileCoord> tiles = controller.currentDrawing()->layer(layer)->image.tileCoords();
+            canvas::FrameRenderer renderer;
+            renderer.renderAll(controller.document(), controller.currentFrame());
+            const QImage page = renderer.image();
+            for (int y = 0; y < page.height(); ++y)
+                for (int x = 0; x < page.width(); ++x)
+                    if (page.pixel(x, y) == 0xffff0000)
+                        return QPoint(x + 5, y + 5);
+            return QPoint(-1, -1);
+        }();
+        QVERIFY(at.x() >= 0);
+        auto shown = [&] {
+            canvas::FrameRenderer renderer;
+            renderer.renderAll(controller.document(), controller.currentFrame());
+            return renderer.image().pixel(at);
+        };
+        QCOMPARE(shown(), QRgb(0xffff0000));
+        const doc::TiledImage drawn = controller.currentDrawing()->layer(layer)->image;
+        QTest::mouseClick(tint, Qt::LeftButton, Qt::NoModifier, QPoint(6, tint->height() / 2));
+        QCoreApplication::processEvents();
+        const doc::LayerProperties props = controller.currentDrawing()->layer(layer)->properties;
+        QVERIFY(props.tinted && props.tint == 0xff0066ffu);
+        QVERIFY(tint->isChecked());
+        QCOMPARE(shown(), QRgb(0xff0066ff));
+        // What is drawn is as it was.
+        const doc::TiledImage &now = controller.currentDrawing()->layer(layer)->image;
+        QCOMPARE(now.tileCoords(), drawn.tileCoords());
+        for (const doc::TileCoord &c : now.tileCoords())
+            QCOMPARE(now.tile(c), drawn.tile(c));
+        // Saved and opened.
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("tint.moth"));
+        QString error;
+        QVERIFY2(io::saveProject(controller.document(), path, &error), qPrintable(error));
+        const std::unique_ptr<doc::Document> loaded = io::loadProject(path, &error);
+        QVERIFY2(loaded, qPrintable(error));
+        const doc::Layer *back = loaded->layer(controller.currentCel(), controller.currentDrawingId(), layer);
+        QVERIFY(back && back->properties.tinted && back->properties.tint == 0xff0066ffu);
+        // One undo step.
+        controller.undo();
+        QCoreApplication::processEvents();
+        QVERIFY(!controller.currentDrawing()->layer(layer)->properties.tinted);
+        QVERIFY(!tint->isChecked());
+        QCOMPARE(shown(), QRgb(0xffff0000));
+    }
+
     void aLayerCanBeClippedToTheOneBelow()
     {
         document::DocumentController controller;

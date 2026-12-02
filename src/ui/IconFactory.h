@@ -11,7 +11,7 @@ enum class IconId {
     ZoomOut, ZoomFit, ZoomActual, RotateLeft, RotateRight, RotateReset,
     FlipHorizontal, FlipVertical, Eye, Lock, Add, Delete, ArrowUp, ArrowDown, Clear,
     Deselect, InvertSelection, ExpandSelection, ShrinkSelection, EraseSelection, EraseOutsideSelection, FillSelection, CutToLayer, CopyToLayer, MergeLayers, MergeDown,
-    Folder, Frame, PreviousFrame, NextFrame, Wrench, Play, Stop, Pause, Speaker, SpeakerOff, Camera, MaskAdd, MaskDelete, ClipLayer, Trajectory, Flag, PreviousMarker, NextMarker, Keyframe, AddLayer, AddPerspective, AddVector,
+    Folder, Frame, PreviousFrame, NextFrame, Wrench, Play, Stop, Pause, Speaker, SpeakerOff, Camera, MaskAdd, MaskDelete, ClipLayer, LayerColor, Trajectory, Flag, PreviousMarker, NextMarker, Keyframe, AddLayer, AddPerspective, AddVector,
     // What a layer is, in its row (raster, vector, perspective), and the rasterize button.
     KindRaster, KindVector, KindPerspective, Rasterize,
     // The timeline bar: a new frame (a frame with a plus) and the onion skin (an onion).

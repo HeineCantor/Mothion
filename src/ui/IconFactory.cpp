@@ -613,6 +613,12 @@ void drawGlyph(QPainter &p, IconId id)
         path.lineTo(5, 9.5);
         path.lineTo(7, 7.5);
         break;
+    case IconId::LayerColor: // a drop of color
+        path.moveTo(12, 3.5);
+        path.cubicTo(15, 7, 18, 10.5, 18, 14.5);
+        path.arcTo(QRectF(6, 8.5, 12, 12), 0, -180);
+        path.cubicTo(6, 10.5, 9, 7, 12, 3.5);
+        break;
     case IconId::Frame: // a frame of film: the picture between sprocket holes
         path.addRect(QRectF(4.5, 3.5, 15, 17));
         path.addRect(QRectF(8, 7, 8, 10));

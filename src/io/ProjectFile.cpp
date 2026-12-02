@@ -109,6 +109,8 @@ const char *const kSchema[] = {
     "joints text not null, motion text not null)",
     "create table model_layer_files (layer integer not null references model_layers(layer), position integer not null, "
     "file_name text not null, model blob not null, primary key (layer, position))",
+    // Format 27: the layers shown in one color, and which (ARGB).
+    "create table tinted_layers (layer integer primary key references layers(id), color integer not null)",
 };
 
 // Stored by name, so reordering the enum cannot change old files.
@@ -810,7 +812,7 @@ bool writeDocument(QSqlDatabase &db, const doc::Document &d, QString &failure)
         return false;
     }
 
-    QSqlQuery cel(db), drawing(db), layer(db), exposure(db), tile(db), mask(db), maskTile(db), clipped(db), trajectory(db), trajectoryParent(db), vectorStrokes(db), mouthChart(db), deformer(db), deformerPart(db), timeLayer(db), timePlace(db), modelLayer(db), modelFile(db), turning(db);
+    QSqlQuery cel(db), drawing(db), layer(db), exposure(db), tile(db), mask(db), maskTile(db), clipped(db), trajectory(db), trajectoryParent(db), vectorStrokes(db), mouthChart(db), deformer(db), deformerPart(db), timeLayer(db), timePlace(db), modelLayer(db), modelFile(db), turning(db), tinted(db);
     turning.prepare(QStringLiteral("insert into turning_cels values (?, ?)"));
     timeLayer.prepare(QStringLiteral("insert into time_layers values (?, ?, ?, ?, ?)"));
     timePlace.prepare(QStringLiteral("insert into time_layer_places values (?, ?, ?)"));
@@ -822,6 +824,7 @@ bool writeDocument(QSqlDatabase &db, const doc::Document &d, QString &failure)
     mask.prepare(QStringLiteral("insert into masks values (?)"));
     maskTile.prepare(QStringLiteral("insert into masktiles values (?, ?, ?, ?)"));
     clipped.prepare(QStringLiteral("insert into clipped_layers values (?)"));
+    tinted.prepare(QStringLiteral("insert into tinted_layers values (?, ?)"));
     trajectory.prepare(QStringLiteral("insert into trajectory_cels values (?)"));
     trajectoryParent.prepare(QStringLiteral("insert into trajectory_parents values (?, ?)"));
     mouthChart.prepare(QStringLiteral("insert into mouth_charts values (?)"));
@@ -915,6 +918,8 @@ bool writeDocument(QSqlDatabase &db, const doc::Document &d, QString &failure)
                     if (tiles[n] && !exec(tile, {idValue(ly.id), coords[n].x, coords[n].y, packed[n]}))
                         return false;
                 if (lp.clipped && !exec(clipped, {idValue(ly.id)}))
+                    return false;
+                if (lp.tinted && !exec(tinted, {idValue(ly.id), qlonglong(lp.tint)}))
                     return false;
                 if (ly.kind == doc::LayerKind::Vector && !exec(vectorStrokes, {idValue(ly.id), strokesToJson(ly.strokes)}))
                     return false;
@@ -1307,6 +1312,14 @@ std::unique_ptr<doc::Document> readDocument(QSqlDatabase &db, QString &failure)
         while (q.next())
             if (const auto it = layers.find(idFrom(q.value(0))); it != layers.end())
                 it->second->properties.clipped = true;
+    }
+
+    if (version >= 27 && q.exec(QStringLiteral("select layer, color from tinted_layers"))) {
+        while (q.next())
+            if (const auto it = layers.find(idFrom(q.value(0))); it != layers.end()) {
+                it->second->properties.tinted = true;
+                it->second->properties.tint = std::uint32_t(q.value(1).toLongLong());
+            }
     }
 
     if (version >= 9) { // the masks

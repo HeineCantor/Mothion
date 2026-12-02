@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,10 @@ struct LayerProperties
     // Clipped to the layer below: only what lies over the pixels of the first layer below that is not clipped shows (that
     // layer is the mask; nothing is erased). With no such layer, or when it is hidden, there is nothing to clip to / it hides.
     bool clipped = false;
+    // Shown in one color (as a sketch line, in blue): the layer's pixels keep their opacity but all take the `tint`. Only
+    // for what is shown: nothing of what is drawn changes. Raster and vector layers. The color is kept while it is off.
+    bool tinted = false;
+    std::uint32_t tint = 0xff0066ffu; // ARGB, opaque blue
     perspective::Grid perspective = {}; // what a perspective layer shows
 
     bool operator==(const LayerProperties &) const = default;

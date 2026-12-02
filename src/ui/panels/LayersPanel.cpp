@@ -18,6 +18,7 @@
 #include "ui/panels/timeline/TimelineView.h"
 
 #include <QMessageBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDrag>
 #include <QDropEvent>
@@ -421,6 +422,10 @@ LayersPanel::LayersPanel(DocumentController *document, QWidget *parent)
     , m_down(actionButton(IconId::ArrowDown, tr("Move down"), this))
     , m_snapTo(actionButton(IconId::Crosshair,
                             tr("Snap to: make the selected perspective layer the one strokes snap to"), this))
+    , m_tint(actionButton(IconId::LayerColor,
+                          tr("Layer color: show the layer in one color (blue by default), as a sketch line. Only what is "
+                             "shown changes, not what is drawn"),
+                          this))
     , m_clip(actionButton(IconId::ClipLayer, tr("Clip to layer below: only what lies over the layer below shows"), this))
     , m_maskAdd(actionButton(IconId::MaskAdd, tr("Create a mask layer: draw in black and white what the layer shows"),
                              this))
@@ -531,6 +536,16 @@ LayersPanel::LayersPanel(DocumentController *document, QWidget *parent)
     m_clip->setCheckable(true);
     m_clip->setEnabled(false);
     layerActions->addWidget(m_clip);
+    m_tint->setObjectName(QStringLiteral("layerColor"));
+    m_tint->setCheckable(true);
+    m_tint->setEnabled(false);
+    m_tint->setPopupMode(QToolButton::MenuButtonPopup);
+    {
+        auto *menu = new QMenu(m_tint);
+        connect(menu->addAction(tr("Layer color…")), &QAction::triggered, this, [this] { chooseTint(); });
+        m_tint->setMenu(menu);
+    }
+    layerActions->addWidget(m_tint);
     m_maskAdd->setObjectName(QStringLiteral("maskAdd"));
     m_maskDelete->setObjectName(QStringLiteral("maskDelete"));
     m_maskAdd->setEnabled(false);
@@ -577,6 +592,7 @@ LayersPanel::LayersPanel(DocumentController *document, QWidget *parent)
     connect(m_mergeDown, &QToolButton::clicked, this, &LayersPanel::mergeSelectedDown);
     connect(m_snapTo, &QToolButton::clicked, this, &LayersPanel::snapToClicked);
     connect(m_clip, &QToolButton::clicked, this, [this] { toggleClip(); });
+    connect(m_tint, &QToolButton::clicked, this, [this] { toggleTint(); });
     connect(m_maskAdd, &QToolButton::clicked, this, [this] { m_document->createLayerMask(); });
     connect(m_maskDelete, &QToolButton::clicked, this, [this] { m_document->deleteLayerMask(); });
     connect(m_document, &DocumentController::maskEditingChanged, this, &LayersPanel::updateMaskFrames);
@@ -1488,6 +1504,72 @@ void LayersPanel::toggleClip()
             std::make_unique<doc::GroupCommand>(doc::CommandKind::ChangeLayerProperties, std::move(steps)));
 }
 
+namespace {
+// Layers that can be shown in one color: those with pixels of their own.
+bool tintable(const doc::Layer *layer)
+{
+    return layer && (layer->kind == doc::LayerKind::Raster || layer->kind == doc::LayerKind::Vector);
+}
+} // namespace
+
+void LayersPanel::toggleTint()
+{
+    const doc::Drawing *drawing = m_document->currentDrawing();
+    if (!drawing)
+        return;
+    bool all = true, any = false;
+    for (doc::LayerId id : selectedLayers())
+        if (const doc::Layer *layer = drawing->layer(id); tintable(layer)) {
+            any = true;
+            all = all && layer->properties.tinted;
+        }
+    if (!any)
+        return;
+    const bool on = !all;
+    std::vector<std::unique_ptr<doc::Command>> steps;
+    for (doc::LayerId id : selectedLayers()) {
+        if (!tintable(drawing->layer(id)))
+            continue;
+        doc::LayerProperties props = drawing->layer(id)->properties;
+        props.tinted = on;
+        if (auto step = doc::makeSetLayerProperties(m_document->document(), m_document->currentCel(), drawing->id, id, props))
+            steps.push_back(std::move(step));
+    }
+    if (steps.size() == 1)
+        m_document->execute(std::move(steps.front()));
+    else if (!steps.empty())
+        m_document->execute(
+            std::make_unique<doc::GroupCommand>(doc::CommandKind::ChangeLayerProperties, std::move(steps)));
+}
+
+void LayersPanel::chooseTint()
+{
+    const doc::Drawing *drawing = m_document->currentDrawing();
+    const doc::Layer *current = drawing ? drawing->layer(m_document->currentLayer()) : nullptr;
+    if (!tintable(current))
+        return;
+    const QColor now = QColor::fromRgba(current->properties.tint);
+    const QColor chosen = QColorDialog::getColor(now, this, tr("Layer color"));
+    if (!chosen.isValid())
+        return;
+    // The color of every chosen layer, which is then shown in it.
+    std::vector<std::unique_ptr<doc::Command>> steps;
+    for (doc::LayerId id : selectedLayers()) {
+        if (!tintable(drawing->layer(id)))
+            continue;
+        doc::LayerProperties props = drawing->layer(id)->properties;
+        props.tinted = true;
+        props.tint = 0xff000000u | (chosen.rgb() & 0xffffffu);
+        if (auto step = doc::makeSetLayerProperties(m_document->document(), m_document->currentCel(), drawing->id, id, props))
+            steps.push_back(std::move(step));
+    }
+    if (steps.size() == 1)
+        m_document->execute(std::move(steps.front()));
+    else if (!steps.empty())
+        m_document->execute(
+            std::make_unique<doc::GroupCommand>(doc::CommandKind::ChangeLayerProperties, std::move(steps)));
+}
+
 template<typename Edit>
 void LayersPanel::editSelectedLayers(Edit edit)
 {
@@ -2206,6 +2288,19 @@ void LayersPanel::syncHeader()
         const QSignalBlocker block(m_clip);
         m_clip->setEnabled(any);
         m_clip->setChecked(any && all);
+    }
+    // Layer color: for layers with pixels; pressed when all the chosen ones are shown in color.
+    {
+        bool any = false, all = true;
+        if (m_focus == Focus::Layer && drawing)
+            for (doc::LayerId id : selectedLayers())
+                if (const doc::Layer *chosen = drawing->layer(id); tintable(chosen)) {
+                    any = true;
+                    all = all && chosen->properties.tinted;
+                }
+        const QSignalBlocker block(m_tint);
+        m_tint->setEnabled(any);
+        m_tint->setChecked(any && all);
     }
     // The mask: made for a raster layer that has none, taken away from one that has; one layer at a time.
     const bool maskable = m_focus == Focus::Layer && layer && layer->kind == doc::LayerKind::Raster
