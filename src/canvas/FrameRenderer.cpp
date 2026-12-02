@@ -587,10 +587,11 @@ const doc::Drawing *FrameRenderer::timeMoved(const doc::Document &doc, const doc
         return &drawing;
     Moved &moved = m_moved[cel.id()];
     bool same = moved.drawing == drawing.id && moved.hows == hows && moved.brushes == (m_brushes != nullptr)
-                && moved.sources.size() == drawing.layers.size();
+                && moved.sources.size() == drawing.layers.size() && moved.order.size() == drawing.layers.size();
     for (std::size_t i = 0; same && i < drawing.layers.size(); ++i) {
         const doc::Layer &l = drawing.layers[i];
-        same = sameTiles(moved.sources[i], l.image) && moved.masks[i].has_value() == l.mask.has_value()
+        // (Layers of no pixels, a 3D layer's, would not tell their order or their settings from the tiles.)
+        same = moved.order[i] == l.id && moved.properties[i] == l.properties && sameTiles(moved.sources[i], l.image) && moved.masks[i].has_value() == l.mask.has_value()
                && (!l.mask || sameTiles(*moved.masks[i], *l.mask));
     }
     if (same)
@@ -600,7 +601,11 @@ const doc::Drawing *FrameRenderer::timeMoved(const doc::Document &doc, const doc
     moved.brushes = m_brushes != nullptr;
     moved.sources.clear();
     moved.masks.clear();
+    moved.order.clear();
+    moved.properties.clear();
     for (const doc::Layer &l : drawing.layers) {
+        moved.order.push_back(l.id);
+        moved.properties.push_back(l.properties);
         moved.sources.push_back(l.image);
         moved.masks.push_back(l.mask);
     }

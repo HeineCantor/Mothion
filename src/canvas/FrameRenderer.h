@@ -145,6 +145,8 @@ private:
             }
         };
         doc::DrawingId drawing = doc::kNoId;
+        std::vector<doc::LayerId> order;                 // the drawing's layers as they were stacked...
+        std::vector<doc::LayerProperties> properties;    // ...and what they were set to (shown, opacity, blend...)
         std::vector<doc::TiledImage> sources; // the drawing's layers' pixels as they were
         std::vector<std::optional<doc::TiledImage>> masks;
         std::vector<How> hows;

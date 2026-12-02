@@ -3,8 +3,11 @@
 #include "canvas/FrameRenderer.h"
 #include "canvas/ModelRenderer.h"
 #include "core/document/commands/CelCommands.h"
+#include "core/document/commands/LayerCommands.h"
 #include "core/rig3d/Ik.h"
 #include "io/BlenderModel.h"
+#include "ui/panels/LayersPanel.h"
+#include <QToolButton>
 #include "ui/panels/timeline/TimelineView.h"
 #include "document/DocumentController.h"
 #include "io/ProjectFile.h"
@@ -666,6 +669,88 @@ private slots:
         standIn("exec sleep 30\n");
         QVERIFY(!io::exportBlendModel(blender, blend, out, &error, &warnings, [] { return true; }));
         QVERIFY(error.isEmpty());
+    }
+
+    // A 3D layer hides, shows and goes up and down in the stack like any layer: what is drawn follows at once.
+    void hidingAndOrderingA3dLayer()
+    {
+        QTemporaryDir dir;
+        document::DocumentController controller;
+        controller.newDocument(320, 240, 24, 10, kPaper);
+        const doc::CelId id = addModel(controller, {writeArm(dir)});
+        const doc::CelId host = controller.currentCel();
+        const doc::LayerId model = controller.currentLayer();
+        const doc::Drawing *drawing = controller.document().cel(host)->drawingAt(0);
+        // A red sheet over the middle of the page, in a layer of its own, above the model.
+        std::vector<doc::Pixel> red(300 * 220, 0xffff0000u);
+        doc::TiledImage sheet;
+        sheet.write(10, 10, 300, 220, red.data(), 300);
+        auto add = std::make_unique<doc::AddLayerCommand>(const_cast<doc::Document &>(controller.document()), host, drawing->id, int(drawing->layers.size()),
+                                                          doc::LayerProperties{"sheet"}, sheet, doc::LayerKind::Raster);
+        const doc::LayerId sheetId = add->layerId();
+        QVERIFY(controller.execute(std::move(add)));
+        canvas::FrameRenderer renderer;
+        auto middle = [&] {
+            renderer.renderAll(controller.document(), 0);
+            return renderer.image().pixel(160, 120) & 0xffffff;
+        };
+        const QRgb redOnly = 0xff0000;
+        QCOMPARE(int(middle()), int(redOnly)); // the sheet is above
+        auto layers = [&] { return controller.document().cel(host)->drawingAt(0); };
+        // Moved above the sheet: the model is what shows in the middle.
+        QVERIFY(controller.execute(std::make_unique<doc::MoveLayerCommand>(host, layers()->id, model,
+                                                                           layers()->indexOf(sheetId) + 1)));
+        QVERIFY(middle() != redOnly);
+        // Hidden: the sheet again. Shown: the model.
+        doc::LayerProperties hidden = layers()->layer(model)->properties;
+        hidden.visible = false;
+        QVERIFY(controller.execute(doc::makeSetLayerProperties(controller.document(), host, layers()->id, model, hidden)));
+        QVERIFY(!layers()->layer(model)->properties.visible);
+        QCOMPARE(int(middle()), int(redOnly));
+        hidden.visible = true;
+        QVERIFY(controller.execute(doc::makeSetLayerProperties(controller.document(), host, layers()->id, model, hidden)));
+        QVERIFY(middle() != redOnly);
+        // And back under the sheet.
+        QVERIFY(controller.execute(std::make_unique<doc::MoveLayerCommand>(host, layers()->id, model, 0)));
+        QCOMPARE(int(middle()), int(redOnly));
+        QVERIFY(controller.document().cel(id));
+
+        // Two 3D layers (neither has pixels of its own): their order shows too.
+        const doc::CelId second = addModel(controller, {writeArm(dir, true)});
+        QVERIFY(second != doc::kNoId && second != id);
+        const doc::LayerId secondLayer = controller.currentLayer();
+        rig3d::Pose far = rig3d::Pose::fromNumbers(*controller.document().cel(second)->model().model(),
+                                                   controller.document().cel(second)->deformer().rest);
+        far.placements[0].scale = 0.2; // a small one, in front of the other when it is above it
+        QVERIFY(controller.setDeformKey(second, 0, far.toNumbers()));
+        // Over the sheet: both of them.
+        QVERIFY(controller.execute(std::make_unique<doc::MoveLayerCommand>(host, layers()->id, model,
+                                                                           layers()->indexOf(sheetId) + 1)));
+        QVERIFY(controller.execute(std::make_unique<doc::MoveLayerCommand>(host, layers()->id, secondLayer,
+                                                                           layers()->indexOf(model) + 1)));
+        renderer.renderAll(controller.document(), 0);
+        const QImage above = renderer.image();
+        QVERIFY(controller.execute(std::make_unique<doc::MoveLayerCommand>(host, layers()->id, secondLayer,
+                                                                           layers()->indexOf(model))));
+        renderer.renderAll(controller.document(), 0);
+        QVERIFY(renderer.image() != above);
+
+        // The Layers panel's own buttons do it too, for the layer chosen.
+        ui::LayersPanel panel(&controller);
+        controller.chooseTimeLayer(host, secondLayer);
+        auto button = [&](const QString &tip) {
+            for (QToolButton *b : panel.findChildren<QToolButton *>())
+                if (b->toolTip() == tip)
+                    return b;
+            return static_cast<QToolButton *>(nullptr);
+        };
+        QToolButton *up = button(QStringLiteral("Move the selected layers up"));
+        QVERIFY(up && up->isEnabled());
+        const int before = layers()->indexOf(secondLayer);
+        up->click();
+        QCOMPARE(layers()->indexOf(secondLayer), before + 1);
+        renderer.renderAll(controller.document(), 0);
+        QCOMPARE(renderer.image(), above);
     }
 
     void doubleClickAsksForSettings()
