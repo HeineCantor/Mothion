@@ -170,31 +170,15 @@ doc::VectorStroke fillShaped(const doc::VectorStroke &like, const QPainterPath &
 
 namespace {
 
-// A fill painted over `target`, antialiased, within `clip` (empty: no limit). Returns the area painted.
-QRect drawFill(doc::TiledImage &target, const doc::VectorStroke &fill, const QRect &clip)
+// `source` (premultiplied, `stride` pixels a row) over what `target` has in `box` (source over, as a stroke's dabs go).
+// Returns the area changed, empty if the source had nothing in it.
+QRect overImage(doc::TiledImage &target, const QRect &box, const doc::Pixel *source, int stride)
 {
-    const QPainterPath path = fillPath(fill);
-    QRect box = path.boundingRect().toAlignedRect().adjusted(-1, -1, 1, 1);
-    if (!clip.isEmpty())
-        box &= clip;
-    if (box.isEmpty())
-        return {};
-    QImage shape(box.size(), QImage::Format_ARGB32_Premultiplied);
-    shape.fill(Qt::transparent);
-    {
-        QPainter painter(&shape);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.translate(-box.topLeft());
-        QColor color = QColor::fromRgba(fill.color);
-        color.setAlphaF(float(color.alphaF() * std::clamp(fill.opacity, 0.0, 1.0)));
-        painter.fillPath(path, color);
-    }
-    // Over what the layer has there (source over, premultiplied), as a stroke's dabs go.
     std::vector<doc::Pixel> pixels(std::size_t(box.width()) * std::size_t(box.height()));
     target.read(box.x(), box.y(), box.width(), box.height(), pixels.data(), box.width());
     bool any = false;
     for (int y = 0; y < box.height(); ++y) {
-        const auto *src = reinterpret_cast<const doc::Pixel *>(shape.constScanLine(y));
+        const doc::Pixel *src = source + std::size_t(y) * std::size_t(stride);
         doc::Pixel *dst = pixels.data() + std::size_t(y) * std::size_t(box.width());
         for (int x = 0; x < box.width(); ++x) {
             const doc::Pixel s = src[x];
@@ -216,14 +200,56 @@ QRect drawFill(doc::TiledImage &target, const doc::VectorStroke &fill, const QRe
     return box;
 }
 
+// A fill painted over `target`, antialiased, within `clip` (empty: no limit). Returns the area painted.
+QRect drawFill(doc::TiledImage &target, const doc::VectorStroke &fill, const QRect &clip)
+{
+    const QPainterPath path = fillPath(fill);
+    QRect box = path.boundingRect().toAlignedRect().adjusted(-1, -1, 1, 1);
+    if (!clip.isEmpty())
+        box &= clip;
+    if (box.isEmpty())
+        return {};
+    QImage shape(box.size(), QImage::Format_ARGB32_Premultiplied);
+    shape.fill(Qt::transparent);
+    {
+        QPainter painter(&shape);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(-box.topLeft());
+        QColor color = QColor::fromRgba(fill.color);
+        color.setAlphaF(float(color.alphaF() * std::clamp(fill.opacity, 0.0, 1.0)));
+        painter.fillPath(path, color);
+    }
+    return overImage(target, box, reinterpret_cast<const doc::Pixel *>(shape.constBits()), shape.bytesPerLine() / 4);
+}
+
 } // namespace
 
-QRect drawStrokes(doc::TiledImage &target, const std::vector<doc::VectorStroke> &strokes, const tools::ToolState &state,
-                  const QRect &clip)
+namespace {
+
+// `strokes` from `begin` to `end`, those in a group (at this `depth` of the lists) drawn apart and then laid over `target`.
+QRect drawRun(doc::TiledImage &target, const std::vector<doc::VectorStroke> &strokes, std::size_t begin, std::size_t end,
+              std::size_t depth, const tools::ToolState &state, const QRect &clip,
+              std::map<std::string, tools::BrushDefinitionPtr> &brushes)
 {
     QRect painted;
-    std::map<std::string, tools::BrushDefinitionPtr> brushes; // looked up once each
-    for (const doc::VectorStroke &s : strokes) {
+    for (std::size_t at = begin; at < end;) {
+        const doc::VectorStroke &s = strokes[at];
+        if (s.groups.size() > depth) {
+            std::size_t last = at + 1;
+            while (last < end && strokes[last].groups.size() > depth && strokes[last].groups[depth] == s.groups[depth])
+                ++last;
+            doc::TiledImage apart;
+            const QRect box = drawRun(apart, strokes, at, last, depth + 1, state, clip, brushes);
+            at = last;
+            if (box.isEmpty())
+                continue;
+            std::vector<doc::Pixel> pixels(std::size_t(box.width()) * std::size_t(box.height()));
+            apart.read(box.x(), box.y(), box.width(), box.height(), pixels.data(), box.width());
+            // (an eraser in the group may have taken all it drew: then there is nothing to lay)
+            painted |= overImage(target, box, pixels.data(), box.width());
+            continue;
+        }
+        ++at;
         if (s.points.empty())
             continue;
         if (s.fill) {
@@ -255,6 +281,15 @@ QRect drawStrokes(doc::TiledImage &target, const std::vector<doc::VectorStroke> 
         painted |= session.paintStroke(style, s.seed, s.points, s.cornerTips);
     }
     return painted;
+}
+
+} // namespace
+
+QRect drawStrokes(doc::TiledImage &target, const std::vector<doc::VectorStroke> &strokes, const tools::ToolState &state,
+                  const QRect &clip)
+{
+    std::map<std::string, tools::BrushDefinitionPtr> brushes; // looked up once each
+    return drawRun(target, strokes, 0, strokes.size(), 0, state, clip, brushes);
 }
 
 } // namespace mothion::canvas

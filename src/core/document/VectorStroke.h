@@ -38,6 +38,11 @@ struct VectorStroke
     // filled up to.
     bool fill = false;
     std::vector<int> outlines;
+    // Layers merged into one keep their erasers to themselves: the strokes of a layer that had erasers go in a group, drawn
+    // apart (so an eraser takes away from the group's strokes only) and then laid over what is below. The strokes next to each
+    // other with the same number at one place of the list are one group; the list has the outermost group first, a group of a
+    // layer already merged within it. Empty: not in a group.
+    std::vector<std::uint32_t> groups;
 
     bool operator==(const VectorStroke &) const = default;
 };

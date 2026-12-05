@@ -1289,32 +1289,6 @@ bool DocumentController::mergeLayers(const std::vector<doc::LayerId> &ids, QStri
                                    : tr("Choose at least two shown, unlocked layers to merge");
         return false;
     }
-    // An eraser's stroke takes away from its own layer only: joined with the strokes under it, it would take from them
-    // too once they are drawn again.
-    for (std::size_t i = 1; i < layers.size(); ++i)
-        for (const doc::VectorStroke &stroke : layers[i]->strokes) {
-            if (!stroke.erase || stroke.points.empty())
-                continue;
-            QRectF reach;
-            for (const brush::BrushInput &in : stroke.points)
-                reach |= QRectF(in.x - stroke.size / 2 - 2, in.y - stroke.size / 2 - 2, stroke.size + 4, stroke.size + 4);
-            const QRect area = reach.toAlignedRect();
-            for (std::size_t below = 0; below < i; ++below) {
-                const QRect overlap = area & boundsOf(layers[below]->image.tileCoords());
-                if (overlap.isEmpty())
-                    continue;
-                QImage under(overlap.size(), QImage::Format_ARGB32_Premultiplied);
-                layers[below]->image.read(overlap.x(), overlap.y(), overlap.width(), overlap.height(),
-                                          reinterpret_cast<doc::Pixel *>(under.bits()), under.bytesPerLine() / 4);
-                if (opaqueBounds(under).isEmpty())
-                    continue;
-                if (reason)
-                    *reason = tr("“%1” has eraser strokes over “%2”: merged, they would erase it too. Rasterize the layers first")
-                                  .arg(QString::fromStdString(layers[i]->properties.name),
-                                       QString::fromStdString(layers[below]->properties.name));
-                return false;
-            }
-        }
     const doc::Drawing *drawing = currentDrawing();
     // What they show together, as one image (each with its own opacity and blend).
     doc::Drawing together;
@@ -1332,13 +1306,27 @@ bool DocumentController::mergeLayers(const std::vector<doc::LayerId> &ids, QStri
     if (auto paint = doc::PaintCommand::capture(m_currentCel, drawing->id, bottom.id, bottom.image, merged))
         steps.push_back(std::move(paint));
     if (bottom.kind == doc::LayerKind::Vector) { // the strokes of all, bottom to top, each with its layer's opacity
-        std::vector<doc::VectorStroke> all;
+        // A layer's eraser takes away from that layer only: the strokes of each layer above the first that has erasers
+        // go in a group of their own (a number no stroke has yet), drawn apart and laid over what is below.
+        std::uint32_t nextGroup = 1;
         for (const doc::Layer *layer : layers)
+            for (const doc::VectorStroke &stroke : layer->strokes)
+                for (std::uint32_t g : stroke.groups)
+                    nextGroup = std::max(nextGroup, g + 1);
+        std::vector<doc::VectorStroke> all;
+        for (std::size_t i = 0; i < layers.size(); ++i) {
+            const doc::Layer *layer = layers[i];
+            const bool erases = std::any_of(layer->strokes.begin(), layer->strokes.end(),
+                                            [](const doc::VectorStroke &stroke) { return stroke.erase; });
+            const std::uint32_t group = i > 0 && erases ? nextGroup++ : 0;
             for (doc::VectorStroke stroke : layer->strokes) {
                 if (!stroke.erase) // (an eraser takes away as much, whatever the layer's opacity)
                     stroke.opacity *= double(layer->properties.opacity);
+                if (group)
+                    stroke.groups.insert(stroke.groups.begin(), group);
                 all.push_back(std::move(stroke));
             }
+        }
         steps.push_back(std::make_unique<doc::SetVectorStrokesCommand>(m_currentCel, drawing->id, bottom.id,
                                                                        bottom.strokes, std::move(all)));
     }

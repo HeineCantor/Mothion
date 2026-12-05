@@ -2482,9 +2482,9 @@ private slots:
         QVERIFY(!controller.canMergeLayers({raster, lower}));
     }
 
-    // The eraser's strokes of a vector layer are not merged over ink of the layer under it, which they would erase once
-    // drawn again; where they reach nothing of it they are, and the layer drawn again is as it was shown.
-    void mergingVectorLayersKeepsWhatAnEraserAboveDidNotReach()
+    // The eraser's strokes of a vector layer take away from their own layer only, also once merged: they are kept in a group
+    // of their own, and the layer drawn again is as it was shown. Merged again, the groups stay apart.
+    void mergingVectorLayersKeepsEachLayersErasersToItself()
     {
         tools::ToolState state;
         document::DocumentController controller;
@@ -2510,20 +2510,33 @@ private slots:
             layer->strokes = std::move(strokes);
             return layer->id;
         };
+        auto layerOf = [&](doc::LayerId id) { return d.layer(controller.currentCel(), controller.currentDrawingId(), id); };
         const doc::LayerId low = vectorLayer({line(120, false)});
-        const doc::LayerId over = vectorLayer({line(300, false), line(120, true)});
+        const doc::LayerId over = vectorLayer({line(300, false), line(120, true)}); // its eraser goes over the line below
+        const doc::LayerId apart = vectorLayer({line(500, false), line(500, true)});
         QString why;
-        QVERIFY(!controller.mergeLayers({low, over}, &why));
-        QVERIFY(!why.isEmpty());
-        QVERIFY(!controller.mergeDown({over}, &why));
-        const doc::LayerId apart = vectorLayer({line(500, false), line(500, true)}); // it erases its own line only
-        QVERIFY2(controller.mergeLayers({low, apart}, &why), qPrintable(why));
-        const doc::Layer *merged = d.layer(controller.currentCel(), controller.currentDrawingId(), low);
+        QVERIFY2(controller.mergeLayers({low, over}, &why), qPrintable(why));
+        QVERIFY(layerOf(low)->strokes[0].groups.empty());
+        QVERIFY(!layerOf(low)->strokes[2].groups.empty()); // the eraser: in the group of its layer
+        // The eraser did not take away the line it went over, nor does it once drawn again.
+        QCOMPARE(doc::alphaOf(layerOf(low)->image.pixel(180, 120)), 255);
         doc::TiledImage again;
-        canvas::drawStrokes(again, merged->strokes, state, {});
-        for (const double y : {120.0, 500.0})
-            QCOMPARE(doc::alphaOf(again.pixel(180, int(y))), doc::alphaOf(merged->image.pixel(180, int(y))));
+        canvas::drawStrokes(again, layerOf(low)->strokes, state, {});
         QCOMPARE(doc::alphaOf(again.pixel(180, 120)), 255);
+        QCOMPARE(doc::alphaOf(again.pixel(180, 300)), 255);
+        // The layer above that, merged in turn: its own eraser in a group, the earlier one in the group still.
+        QVERIFY2(controller.mergeLayers({low, apart}, &why), qPrintable(why));
+        const doc::Layer *merged = layerOf(low);
+        doc::TiledImage once;
+        canvas::drawStrokes(once, merged->strokes, state, {});
+        for (const double y : {120.0, 300.0, 500.0})
+            QCOMPARE(doc::alphaOf(once.pixel(180, int(y))), doc::alphaOf(merged->image.pixel(180, int(y))));
+        QCOMPARE(doc::alphaOf(once.pixel(180, 120)), 255);
+        QCOMPARE(doc::alphaOf(once.pixel(180, 500)), 0); // erased by its own eraser
+        // Undo brings the layers back.
+        controller.undo();
+        controller.undo();
+        QVERIFY(layerOf(low) && layerOf(over) && layerOf(apart));
     }
 
     // On a cel with keys a paste goes in as it is (the Transform tool moves the cel): strokes too, as strokes.

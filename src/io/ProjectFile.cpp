@@ -193,6 +193,12 @@ QString strokesToJson(const std::vector<doc::VectorStroke> &strokes)
         };
         if (st.closed)
             object.insert(QStringLiteral("closed"), true);
+        if (!st.groups.empty()) { // the layers merged into this one, whose erasers stay to their own
+            QJsonArray groups;
+            for (std::uint32_t g : st.groups)
+                groups.append(double(g));
+            object.insert(QStringLiteral("groups"), groups);
+        }
         if (st.fill) { // a shape of colour: its outlines (where each after the first starts)
             object.insert(QStringLiteral("fill"), true);
             QJsonArray outlines;
@@ -225,6 +231,8 @@ std::vector<doc::VectorStroke> strokesFromJson(const QString &text)
         st.startCorrectedAfter = o.value(QStringLiteral("startAfter")).toBool(false);
         st.closed = o.value(QStringLiteral("closed")).toBool(false);
         st.fill = o.value(QStringLiteral("fill")).toBool(false);
+        for (const QJsonValue &g : o.value(QStringLiteral("groups")).toArray())
+            st.groups.push_back(std::uint32_t(g.toDouble()));
         for (const QJsonValue &start : o.value(QStringLiteral("outlines")).toArray())
             st.outlines.push_back(start.toInt());
         for (const QJsonValue &pv : o.value(QStringLiteral("points")).toArray()) {
