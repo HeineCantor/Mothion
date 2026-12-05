@@ -920,6 +920,7 @@ bool MainWindow::startBlenderImport(int sessionId, int startFrame)
 void MainWindow::chooseBlenderScene()
 {
     BlenderSessionDialog dialog(m_blenderServer, m_document->currentFrame(), this);
+    dialog.setFirstNumber(m_document->document().firstFrameNumber());
     if (dialog.exec() != QDialog::Accepted || dialog.sessionId() == 0)
         return;
     startBlenderImport(dialog.sessionId(), dialog.startFrame());
@@ -945,6 +946,7 @@ void MainWindow::importSequence(QStringList files, const QString &name)
     }
     ImportSequenceDialog dialog(int(files.size()), m_document->currentFrame(), m_document->document().frameCount(),
                                 this);
+    dialog.setFirstNumber(m_document->document().firstFrameNumber());
     if (dialog.exec() != QDialog::Accepted)
         return;
     if (importSequenceFiles(files, name, dialog.startFrame(), dialog.hold()) == 0)
@@ -973,6 +975,7 @@ void MainWindow::importVideo()
     const double sceneFps = m_document->document().frameRate().fps();
     ImportSequenceDialog dialog(io::videoFrameCount(info, sceneFps), m_document->currentFrame(),
                                 m_document->document().frameCount(), this);
+    dialog.setFirstNumber(m_document->document().firstFrameNumber());
     dialog.setWindowTitle(title);
     dialog.offerFrameRates(sceneFps, info.fps, info.duration);
     if (dialog.exec() != QDialog::Accepted)
@@ -1391,6 +1394,7 @@ bool MainWindow::saveAs()
 bool MainWindow::saveTo(const QString &path)
 {
     m_document->finishEdits(); // an open puppet warp goes into the file
+    m_document->dropUnusedRoom(); // the frames the cursor went to, with nothing in them, are not part of the file
     QString error;
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const bool saved = io::saveProject(m_document->document(), path, &error);
@@ -1443,6 +1447,7 @@ void MainWindow::exportFrames()
     const doc::Document &d = m_document->document();
     const QString name = m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).completeBaseName();
     ExportDialog dialog(m_document->currentFrame(), d.frameCount(), name, !d.compositing().nodes.empty(), this);
+    dialog.setFirstNumber(d.firstFrameNumber());
     dialog.setPlayRange(m_document->playRangeFirst(), m_document->playRangeLast());
     if (dialog.exec() != QDialog::Accepted)
         return;
@@ -1535,6 +1540,7 @@ void MainWindow::exportVideo()
     const doc::Document &d = m_document->document();
     const QString name = m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).completeBaseName();
     VideoExportDialog dialog(d.frameCount(), !d.compositing().nodes.empty(), name, this);
+    dialog.setFirstNumber(d.firstFrameNumber());
     dialog.setPlayRange(m_document->playRangeFirst(), m_document->playRangeLast());
     dialog.setAudio(d.audio().has_value(), d.audio() && d.audio()->muted);
     if (dialog.exec() != QDialog::Accepted)

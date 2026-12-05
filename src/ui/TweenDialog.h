@@ -71,6 +71,7 @@ private:
     bool m_busy = false;
     bool m_again = false; // the slider moved while a picture was being made
     int m_frames = 0;
+    int m_first = 1; // the number the timeline shows for its first frame
 };
 
 } // namespace mothion::ui

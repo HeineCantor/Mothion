@@ -5,6 +5,7 @@
 #include "canvas/CanvasView.h"
 #include "ui/Theme.h"
 #include "test_common.h"
+#include "ui/ImportSequenceDialog.h"
 
 class TestUiWindow : public QObject
 {
@@ -174,6 +175,33 @@ private slots:
         QVERIFY(!names().contains(QStringLiteral("gamma.moth")));
     }
 
+
+    // Counting from another number (room made before the first frame): the frames of the dialogs are the timeline's, the
+    // ones they answer with are still counted from 0.
+    void dialogsCountFramesAsTheTimelineDoes()
+    {
+        QSettings().setValue(QStringLiteral("export/range"), 1);
+        ui::ExportDialog frames(30, 144, QStringLiteral("walk"));
+        frames.setFirstNumber(-23); // 24 frames before the 1st
+        frames.setPlayRange(24, 143); // the scene: from the frame numbered 1
+        QCOMPARE(frames.firstFrame(), 24); // the whole scene begins where the scene does
+        QCOMPARE(frames.lastFrame(), 143);
+        int counted = 0; // the boxes of From and To (the quality one is no frame)
+        for (auto *box : frames.findChildren<QSpinBox *>())
+            if (box->minimum() == -23) {
+                ++counted;
+                QVERIFY(box->value() == 1 || box->value() == 120);
+            }
+        QCOMPARE(counted, 2);
+        ui::VideoExportDialog video(144, false, QStringLiteral("scene"));
+        video.setFirstNumber(-23);
+        video.setPlayRange(24, 143);
+        QCOMPARE(video.firstFrame(), 24);
+        QCOMPARE(video.lastFrame(), 143);
+        ui::ImportSequenceDialog sequence(10, 30, 144);
+        sequence.setFirstNumber(-23);
+        QCOMPARE(sequence.startFrame(), 30);
+    }
 
     // The export dialogs offer the Timeline's From and To, and choose them when they are not the whole scene (the frames
     // dialog keeps a remembered current frame).

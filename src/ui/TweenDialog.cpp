@@ -42,6 +42,7 @@ TweenDialog::TweenDialog(document::DocumentController *document, QWidget *parent
     : QDialog(parent)
     , m_document(document)
     , m_cel(document->currentCel())
+    , m_first(document->document().firstFrameNumber())
 {
     setWindowTitle(tr("Tween frames"));
     const doc::Cel *cel = m_document->document().cel(m_cel);
@@ -52,9 +53,9 @@ TweenDialog::TweenDialog(document::DocumentController *document, QWidget *parent
     m_from = new QSpinBox(this);
     m_to = new QSpinBox(this);
     for (QSpinBox *box : {m_from, m_to})
-        box->setRange(1, kMaxFrame);
-    m_from->setValue(current + 1);
-    m_to->setValue((next ? *next : current + 8) + 1);
+        box->setRange(m_first, m_first + kMaxFrame - 1);
+    m_from->setValue(current + m_first);
+    m_to->setValue((next ? *next : current + 8) + m_first);
     m_ease = new QComboBox(this);
     m_ease->addItem(tr("Linear"), int(document::TweenEase::Linear));
     m_ease->addItem(tr("Ease in"), int(document::TweenEase::EaseIn));
@@ -100,12 +101,12 @@ TweenDialog::TweenDialog(document::DocumentController *document, QWidget *parent
 
 int TweenDialog::from() const
 {
-    return m_from->value() - 1;
+    return m_from->value() - m_first;
 }
 
 int TweenDialog::to() const
 {
-    return m_to->value() - 1;
+    return m_to->value() - m_first;
 }
 
 document::TweenEase TweenDialog::ease() const

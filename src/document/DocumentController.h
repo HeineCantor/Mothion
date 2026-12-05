@@ -735,6 +735,8 @@ public slots:
     void undo();
     void redo();
     void setCurrentFrame(int frame);
+    // The room the cursor made before the first frame, if nothing has been put in it: gone (it was never an edit).
+    void dropUnusedRoom();
     void setCurrentCel(doc::CelId cel);
     // The cel as a whole is chosen (its name in the timeline, as its row in the Layers panel): it is current, no layer is, and
     // the layers of all its frames are the ones the tools act on together (a transform moves every frame of it).
@@ -878,6 +880,12 @@ private:
     doc::CelId m_currentCel = doc::kNoId;
     int m_currentFrame = 0;
     int m_shownFirstNumber = 1; // the number of the first frame as the document had it when last published
+    // Room before the first frame made when the cursor went there (see setCurrentFrame()): how many frames, in how many
+    // steps, and the history as it stood then. Used no more as soon as anything else is done: it stays then.
+    int m_roomMade = 0;
+    int m_roomSteps = 0;
+    std::size_t m_roomMark = 0;
+    bool roomUnused() const;
     static constexpr int kRoomBefore = 24; // frames made before the first when the cursor goes there
     std::optional<FloatingPaste> m_floating;
     std::map<doc::CelId, doc::CelMotion> m_keyPreview;

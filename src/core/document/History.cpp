@@ -49,6 +49,14 @@ ChangeSet History::undo(Document &doc)
     return after(std::move(changes));
 }
 
+void History::discardRedo()
+{
+    if (m_cleanIndex && *m_cleanIndex > m_applied)
+        m_cleanIndex.reset();
+    m_commands.erase(m_commands.begin() + std::ptrdiff_t(m_applied), m_commands.end());
+    recountBytes();
+}
+
 ChangeSet History::redo(Document &doc)
 {
     if (!canRedo())

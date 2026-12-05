@@ -20,6 +20,9 @@ public:
     ImportSequenceDialog(int images, int currentFrame, int sceneFrames, QWidget *parent = nullptr);
 
     // Where the first image goes, from 0.
+    // The number the timeline shows for its first frame (doc::Document::firstFrameNumber()): the frames of the dialog are numbered as it
+    // numbers them. Before anything else is set.
+    void setFirstNumber(int number);
     int startFrame() const;
     // How many frames each image is shown for.
     int hold() const;
@@ -38,6 +41,7 @@ private:
 
     int m_images;
     int m_sceneFrames;
+    int m_first = 1; // the number shown for the first frame (see setFirstNumber())
     QSpinBox *m_start;
     QSpinBox *m_hold;
     QLabel *m_end;

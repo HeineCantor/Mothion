@@ -96,9 +96,17 @@ int BlenderSessionDialog::sessionId() const
     return item && (item->flags() & Qt::ItemIsEnabled) ? item->data(Qt::UserRole).toInt() : 0;
 }
 
+void BlenderSessionDialog::setFirstNumber(int number)
+{
+    const int at = startFrame();
+    m_first = number;
+    m_start->setRange(number, number + 99998);
+    m_start->setValue(at + number);
+}
+
 int BlenderSessionDialog::startFrame() const
 {
-    return m_start->value() - 1;
+    return m_start->value() - m_first;
 }
 
 void BlenderSessionDialog::installAddOn()

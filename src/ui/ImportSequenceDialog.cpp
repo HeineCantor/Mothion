@@ -55,9 +55,18 @@ ImportSequenceDialog::ImportSequenceDialog(int images, int currentFrame, int sce
     showEnd();
 }
 
+void ImportSequenceDialog::setFirstNumber(int number)
+{
+    const int at = startFrame();
+    m_first = number;
+    m_start->setRange(number, number + 99998);
+    m_start->setValue(at + number);
+    showEnd();
+}
+
 int ImportSequenceDialog::startFrame() const
 {
-    return m_start->value() - 1;
+    return m_start->value() - m_first;
 }
 
 int ImportSequenceDialog::hold() const
@@ -137,7 +146,7 @@ void ImportSequenceDialog::showEnd()
     m_count->setText(m_sceneRate ? tr("%n picture(s), as one new cel with a frame for each.", nullptr, m_images)
                                  : tr("%n image(s), as one new cel with a frame for each.", nullptr, m_images));
     const int last = startFrame() + m_images * hold(); // the frame after the last one, from 0
-    QString text = tr("Frames %1 to %2.").arg(startFrame() + 1).arg(last);
+    QString text = tr("Frames %1 to %2.").arg(startFrame() + m_first).arg(last - 1 + m_first);
     if (last > m_sceneFrames)
         text += QLatin1Char(' ') + tr("The scene grows from %1 to %2 frames.").arg(m_sceneFrames).arg(last);
     m_end->setText(text);

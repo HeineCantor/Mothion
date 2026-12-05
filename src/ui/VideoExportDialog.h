@@ -28,6 +28,8 @@ public:
     io::VideoOptions options() const;
     // The Timeline's From and To (0-based, both included): the frames offered, chosen when they are not the whole scene.
     void setPlayRange(int first, int last);
+    // The number the timeline shows for its first frame (doc::Document::firstFrameNumber()); before setPlayRange().
+    void setFirstNumber(int number);
     // The project's audio track, if it has one: offered to go with the video (not at first if it is muted).
     void setAudio(bool hasAudio, bool muted);
     int firstFrame() const; // 0-based, inclusive
@@ -40,6 +42,7 @@ private:
     void formatChanged(); // the suffix of the file, and what the format can do
 
     int m_frameCount;
+    int m_first = 1; // the number shown for the first frame (see setFirstNumber())
     int m_sceneStart = 0; // the scene's first frame (see setPlayRange())
     QLineEdit *m_path = nullptr;
     QRadioButton *m_whole = nullptr;

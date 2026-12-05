@@ -150,17 +150,18 @@ void SpacingChartCanvas::mouseReleaseEvent(QMouseEvent *event)
     emit changed();
 }
 
-SpacingChartDialog::SpacingChartDialog(int from, int to, int between, int block, QWidget *parent)
+SpacingChartDialog::SpacingChartDialog(int from, int to, int between, int block, int firstNumber, QWidget *parent)
     : QDialog(parent)
     , m_from(from)
     , m_to(to)
     , m_between(between)
     , m_block(block)
+    , m_first(firstNumber)
 {
     setWindowTitle(tr("Spacing chart"));
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(new QLabel(tr("A is the keyframe on frame %1, B the one on frame %2. Draw a tick for each "
-                                    "inbetween.").arg(from + 1).arg(to + 1), this));
+                                    "inbetween.").arg(from + m_first).arg(to + m_first), this));
     m_canvas = new SpacingChartCanvas(this);
     layout->addWidget(m_canvas);
     m_summary = new QLabel(this);
@@ -199,13 +200,13 @@ void SpacingChartDialog::refresh()
     if (count == 0) {
         lines << tr("No ticks yet.");
     } else {
-        lines << (count == 1 ? tr("New keyframe on frame %1.").arg(m_from + 2)
-                             : tr("New keyframes on frames %1 to %2.").arg(m_from + 2).arg(m_from + count + 1));
+        lines << (count == 1 ? tr("New keyframe on frame %1.").arg(m_from + 1 + m_first)
+                             : tr("New keyframes on frames %1 to %2.").arg(m_from + 1 + m_first).arg(m_from + count + m_first));
         const int end = doc::CelMotion::spacingEnd(m_from, count, m_block);
         if (end != m_to)
-            lines << tr("B moves to frame %1, with the keyframes after it.").arg(end + 1);
+            lines << tr("B moves to frame %1, with the keyframes after it.").arg(end + m_first);
         if (m_block > m_from + count)
-            lines << tr("B stays after frame %1: another channel has a keyframe there.").arg(m_block + 1);
+            lines << tr("B stays after frame %1: another channel has a keyframe there.").arg(m_block + m_first);
     }
     if (m_between > 0)
         lines << tr("%n keyframe(s) between A and B will be replaced.", nullptr, m_between);

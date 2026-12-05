@@ -36,6 +36,9 @@ public:
 
     bool canUndo() const { return m_applied > 0; }
     bool canRedo() const { return m_applied < m_commands.size(); }
+    std::size_t applied() const { return m_applied; } // steps done (what a new step or an undo changes)
+    // The steps undone, forgotten: what is now is the end of the history.
+    void discardRedo();
     ChangeSet undo(Document &doc);
     ChangeSet redo(Document &doc);
 

@@ -1762,9 +1762,11 @@ private slots:
     }
 
 
-    // The cursor can go before the first frame: room is made there, everything on the timeline goes later (one undo step) and
-    // keeps its number, so the frames before the first count 0, -1, -2...; kept in the file.
-    void theCursorCanGoBeforeTheFirstFrame()
+    // The cursor goes before the first frame and past the last. To go there is no edit: the room it makes before the first
+    // frame goes again when the cursor comes back with nothing put in it (the document is not modified, no undo step is left).
+    // What is put there keeps it: everything on the timeline goes later (one undo step) and keeps its number, so the frames
+    // before the first count 0, -1, -2...; kept in the file.
+    void theCursorCanGoBeforeTheFirstFrameAndPastTheLast()
     {
         tools::ToolState state;
         document::DocumentController controller;
@@ -1775,25 +1777,51 @@ private slots:
         controller.execute(doc::makeNewDrawing(d, celId, 0, 2, "A").command);
         controller.setCurrentFrame(0);
         QVERIFY(controller.setMarker(0, QStringLiteral("start")));
+        controller.markSaved();
         const int count = d.frameCount();
         QCOMPARE(d.frameNumber(0), 1);
 
+        // Past the last: where the cursor is put.
+        controller.setCurrentFrame(count + 500);
+        QCOMPARE(controller.currentFrame(), count + 500);
+        QVERIFY(!controller.isModified());
+        controller.setCurrentFrame(0);
+
+        // Before the first: room, the cursor in it; the numbers go on from the first as they were.
         controller.setCurrentFrame(-3); // three frames before the first: numbered -2
         const int room = d.frameIndex(1); // where the first frame is now
         QVERIFY(room >= 3);
         QCOMPARE(controller.currentFrame(), room - 3);
         QCOMPARE(d.frameNumber(controller.currentFrame()), -2);
-        QCOMPARE(d.frameNumber(room), 1); // it keeps its number
+        QCOMPARE(d.frameNumber(room), 1);
         QCOMPARE(d.frameCount(), count + room);
         QCOMPARE(d.sceneStart(), room); // the scene is where it was: the room is before it
         QVERIFY(d.cel(celId)->timing().exposureAt(room) && !d.cel(celId)->timing().exposureAt(room - 1));
         QCOMPARE(d.markers().begin()->first, room);
         QCOMPARE(panel.player()->firstFrame(), room);
+        // The cursor moves in it, nothing more is made.
+        controller.setCurrentFrame(room - 1);
+        QCOMPARE(d.frameIndex(1), room);
 
-        // Drawn on there like on any frame.
+        // Back out of it, with nothing put there: it is gone, as if the cursor had never been.
+        controller.setCurrentFrame(room);
+        QCOMPARE(d.firstFrameNumber(), 1);
+        QCOMPARE(d.frameCount(), count);
+        QCOMPARE(d.sceneStart(), 0);
+        QCOMPARE(d.markers().begin()->first, 0);
+        QCOMPARE(controller.currentFrame(), 0);
+        QVERIFY(!controller.isModified());
+        QVERIFY(!controller.canRedo());
+
+        // Something put there: the room stays.
+        controller.setCurrentFrame(-3);
+        const int kept = d.frameIndex(1);
+        QCOMPARE(controller.currentFrame(), kept - 3);
         controller.execute(doc::makeNewDrawing(d, celId, controller.currentFrame(), 1, "B").command);
         QVERIFY(d.cel(celId)->timing().exposureAt(controller.currentFrame()));
-        controller.undo();
+        controller.setCurrentFrame(kept);
+        QCOMPARE(d.frameIndex(1), kept);
+        QCOMPARE(d.firstFrameNumber(), 1 - kept);
 
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -1802,22 +1830,19 @@ private slots:
         QVERIFY2(io::saveProject(d, path, &error), qPrintable(error));
         const auto back = io::loadProject(path, &error);
         QVERIFY2(back, qPrintable(error));
-        QCOMPARE(back->firstFrameNumber(), 1 - room);
-        QCOMPARE(back->sceneStart(), room);
+        QCOMPARE(back->firstFrameNumber(), 1 - kept);
+        QCOMPARE(back->sceneStart(), kept);
 
-        // One step undoes it all: the frames, the markers, the numbers.
+        // Undone: the drawing, then the room, with the markers and the numbers.
+        controller.undo();
+        QVERIFY(!d.cel(celId)->timing().exposureAt(kept - 3));
         controller.undo();
         QCOMPARE(d.firstFrameNumber(), 1);
         QCOMPARE(d.frameCount(), count);
-        QCOMPARE(d.sceneStart(), 0);
-        QVERIFY(d.cel(celId)->timing().exposureAt(0));
         QCOMPARE(d.markers().begin()->first, 0);
         QCOMPARE(controller.currentFrame(), 0);
         controller.redo();
-        QCOMPARE(d.frameIndex(1), room);
-        // Inside the room already made, no more is made.
-        controller.setCurrentFrame(room - 1);
-        QCOMPARE(d.frameIndex(1), room);
+        QCOMPARE(d.frameIndex(1), kept);
     }
 
     // The bar's buttons are icons, no words; two number boxes choose the frames that play, a third the speed.

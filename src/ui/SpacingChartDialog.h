@@ -54,7 +54,7 @@ class SpacingChartDialog : public QDialog
 {
     Q_OBJECT
 public:
-    SpacingChartDialog(int from, int to, int between, int block, QWidget *parent = nullptr);
+    SpacingChartDialog(int from, int to, int between, int block, int firstNumber, QWidget *parent = nullptr);
 
     SpacingChartCanvas *canvas() const { return m_canvas; }
     std::vector<double> shares() const { return m_canvas->shares(); }
@@ -66,6 +66,7 @@ private:
     int m_to;
     int m_between;
     int m_block;
+    int m_first; // the number the timeline shows for its first frame
     SpacingChartCanvas *m_canvas = nullptr;
     QLabel *m_summary = nullptr;
     QPushButton *m_ok = nullptr;

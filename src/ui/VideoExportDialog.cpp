@@ -167,25 +167,38 @@ void VideoExportDialog::setAudio(bool hasAudio, bool muted)
                                   : tr("The audio track, where it is on the timeline, at its volume"));
 }
 
+void VideoExportDialog::setFirstNumber(int number)
+{
+    const int from = m_from->value() - m_first, to = m_to->value() - m_first;
+    m_first = number;
+    for (QSpinBox *box : {m_from, m_to})
+        box->setRange(number, number + kMaxFrame - 1);
+    m_from->setValue(from + number);
+    m_to->setMinimum(m_from->value());
+    m_to->setValue(to + number);
+    m_whole->setText(tr("Whole scene (%1–%2)").arg(m_sceneStart + number).arg(m_frameCount - 1 + number));
+}
+
 void VideoExportDialog::setPlayRange(int first, int last)
 {
     first = std::clamp(first, 0, kMaxFrame - 1);
     last = std::clamp(last, first, kMaxFrame - 1);
     m_sceneStart = first; // the scene is from where it begins: the frames before it (room for the cursor) are not in it
-    m_from->setValue(first + 1);
+    m_from->setValue(first + m_first);
     m_to->setMinimum(m_from->value());
-    m_to->setValue(last + 1);
+    m_to->setValue(last + m_first);
+    m_whole->setText(tr("Whole scene (%1–%2)").arg(m_sceneStart + m_first).arg(m_frameCount - 1 + m_first));
     (last != m_frameCount - 1 ? m_custom : m_whole)->setChecked(true);
 }
 
 int VideoExportDialog::firstFrame() const
 {
-    return m_whole->isChecked() ? m_sceneStart : m_from->value() - 1;
+    return m_whole->isChecked() ? m_sceneStart : m_from->value() - m_first;
 }
 
 int VideoExportDialog::lastFrame() const
 {
-    return m_whole->isChecked() ? m_frameCount - 1 : std::max(m_to->value(), m_from->value()) - 1;
+    return m_whole->isChecked() ? m_frameCount - 1 : std::max(m_to->value(), m_from->value()) - m_first;
 }
 
 void VideoExportDialog::browse()

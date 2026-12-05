@@ -261,6 +261,7 @@ void DocumentController::replaceDocument(std::unique_ptr<doc::Document> document
                                                   : doc::kNoId;
     m_currentFrame = 0;
     m_shownFirstNumber = m_document->firstFrameNumber();
+    m_roomMade = m_roomSteps = 0;
     m_mouthEdit = doc::kNoId;
     m_pathKeysCel = doc::kNoId;
     m_pathKeys.clear();
@@ -4164,9 +4165,29 @@ std::optional<DocumentController::FloatingPaste> DocumentController::takeFloatin
     return taken;
 }
 
+bool DocumentController::roomUnused() const
+{
+    return m_roomSteps > 0 && m_history.applied() == m_roomMark && !m_history.canRedo();
+}
+
+void DocumentController::dropUnusedRoom()
+{
+    if (!roomUnused()) {
+        m_roomMade = m_roomSteps = 0;
+        return;
+    }
+    const int steps = m_roomSteps;
+    m_roomMade = m_roomSteps = 0;
+    for (int i = 0; i < steps; ++i)
+        publish(m_history.undo(*m_document));
+    m_history.discardRedo(); // it was never an edit: nothing to redo
+    emit historyChanged();
+}
+
 void DocumentController::undo()
 {
     interruptStroke();
+    dropUnusedRoom(); // the step to undo is the one before the room the cursor made
     if (!m_history.canUndo())
         return;
     publish(m_history.undo(*m_document));
@@ -4176,6 +4197,7 @@ void DocumentController::undo()
 void DocumentController::redo()
 {
     interruptStroke();
+    dropUnusedRoom();
     if (!m_history.canRedo())
         return;
     publish(m_history.redo(*m_document));
@@ -4335,10 +4357,22 @@ void DocumentController::resolveCurrentLayer()
 
 void DocumentController::setCurrentFrame(int frame)
 {
-    if (frame < 0) { // before the first: room is made there (a step of the history), and the cursor goes in it
+    // Room made only for the cursor goes when the cursor leaves it with nothing put there (see makeRoomFor()).
+    if (roomUnused() && frame >= m_roomMade) {
+        const int room = m_roomMade;
+        dropUnusedRoom();
+        frame -= room;
+    }
+    if (frame < 0) { // before the first: room is made there, and the cursor goes in it
         interruptStroke();
         const int room = std::max(kRoomBefore, -frame);
-        execute(std::make_unique<doc::ShiftFramesCommand>(room));
+        if (!roomUnused()) // (room with something put in it stays, it is not this room)
+            m_roomMade = m_roomSteps = 0;
+        if (execute(std::make_unique<doc::ShiftFramesCommand>(room))) {
+            m_roomMade += room;
+            ++m_roomSteps;
+            m_roomMark = m_history.applied();
+        }
         frame += room;
     }
     if (frame == m_currentFrame)

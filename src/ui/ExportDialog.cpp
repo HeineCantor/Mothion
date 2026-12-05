@@ -75,7 +75,9 @@ ExportDialog::ExportDialog(int currentFrame, int frameCount, const QString &proj
 
     m_range = new QButtonGroup(this);
     auto *current = new QRadioButton(tr("Current frame (%1)").arg(currentFrame + 1), this);
+    m_currentButton = current;
     auto *scene = new QRadioButton(tr("Whole scene (1–%1)").arg(frameCount), this);
+    m_sceneButton = scene;
     auto *custom = new QRadioButton(tr("Frames"), this);
     m_range->addButton(current, CurrentFrame);
     m_range->addButton(scene, WholeScene);
@@ -156,15 +158,30 @@ io::ExportOptions ExportDialog::options() const
     return o;
 }
 
+void ExportDialog::setFirstNumber(int number)
+{
+    const int from = m_from->value() - m_first, to = m_to->value() - m_first;
+    m_first = number;
+    for (QSpinBox *box : {m_from, m_to})
+        box->setRange(number, number + kMaxFrame - 1);
+    const QSignalBlocker blockFrom(m_from), blockTo(m_to);
+    m_from->setValue(from + number);
+    m_to->setValue(to + number);
+    m_currentButton->setText(tr("Current frame (%1)").arg(m_currentFrame + number));
+    m_sceneButton->setText(tr("Whole scene (%1–%2)").arg(m_sceneStart + number).arg(m_frameCount - 1 + number));
+    updateSummary();
+}
+
 void ExportDialog::setPlayRange(int first, int last)
 {
     first = std::clamp(first, 0, kMaxFrame - 1);
     last = std::clamp(last, first, kMaxFrame - 1);
     m_sceneStart = first; // the scene is from where it begins: the frames before it (room for the cursor) are not in it
+    m_sceneButton->setText(tr("Whole scene (%1–%2)").arg(m_sceneStart + m_first).arg(m_frameCount - 1 + m_first));
     {
         const QSignalBlocker blockFrom(m_from), blockTo(m_to);
-        m_from->setValue(first + 1);
-        m_to->setValue(last + 1);
+        m_from->setValue(first + m_first);
+        m_to->setValue(last + m_first);
     }
     if (m_range->checkedId() != CurrentFrame && last != m_frameCount - 1)
         m_range->button(CustomRange)->setChecked(true);
@@ -175,7 +192,7 @@ int ExportDialog::firstFrame() const
 {
     switch (m_range->checkedId()) {
     case WholeScene: return m_sceneStart;
-    case CustomRange: return m_from->value() - 1;
+    case CustomRange: return m_from->value() - m_first;
     default: return m_currentFrame;
     }
 }
@@ -184,7 +201,7 @@ int ExportDialog::lastFrame() const
 {
     switch (m_range->checkedId()) {
     case WholeScene: return m_frameCount - 1;
-    case CustomRange: return m_to->value() - 1;
+    case CustomRange: return m_to->value() - m_first;
     default: return m_currentFrame;
     }
 }

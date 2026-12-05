@@ -483,8 +483,8 @@ int TimelineView::frameAt(int x) const
 
 int TimelineView::cursorFrameAt(int x) const
 {
-    // The cursor may go before the first frame: making room there (see DocumentController::setCurrentFrame()).
-    return std::min(m_metrics.frameAt(x), displayedFrames() - 1);
+    // The cursor goes where it is put, before the first frame and past the last (see DocumentController::setCurrentFrame()).
+    return m_metrics.frameAt(x);
 }
 
 int TimelineView::displayedFrames() const
@@ -1249,7 +1249,7 @@ void TimelineView::showMotionMenu(const QPoint &globalPos, int celIndex, int fra
                             if (k.frame > from && k.frame < to)
                                 between.insert(k.frame);
                 }
-                SpacingChartDialog dialog(from, to, int(between.size()), block, this);
+                SpacingChartDialog dialog(from, to, int(between.size()), block, m_document->document().firstFrameNumber(), this);
                 if (dialog.exec() != QDialog::Accepted)
                     return;
                 clearKeySelection();

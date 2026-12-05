@@ -22,6 +22,8 @@ public:
 
     // The session chosen (0: none) and where the first frame goes (from 0).
     int sessionId() const;
+    // The number the timeline shows for its first frame (doc::Document::firstFrameNumber()); before anything else is set.
+    void setFirstNumber(int number);
     int startFrame() const;
 
 private:
@@ -32,6 +34,7 @@ private:
     QListWidget *m_list;
     QLabel *m_empty;
     QSpinBox *m_start;
+    int m_first = 1;
     QPushButton *m_ok;
 };
 

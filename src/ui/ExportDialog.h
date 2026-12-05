@@ -9,6 +9,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QRadioButton;
 class QSpinBox;
 
 namespace mothion::ui {
@@ -32,6 +33,9 @@ public:
     // The Timeline's From and To (0-based, both included): the frames offered. When they are not the whole scene and
     // the whole scene or some frames were chosen last, those frames are chosen.
     void setPlayRange(int first, int last);
+    // The number the timeline shows for its first frame (doc::Document::firstFrameNumber()): the frames of the dialog are numbered as it
+    // numbers them. Before setPlayRange().
+    void setFirstNumber(int number);
     int firstFrame() const; // 0-based, inclusive
     int lastFrame() const;
     bool isSequence() const { return lastFrame() > firstFrame(); }
@@ -45,6 +49,9 @@ private:
 
     int m_currentFrame;
     int m_frameCount;
+    int m_first = 1; // the number shown for the first frame (see setFirstNumber())
+    QRadioButton *m_currentButton = nullptr;
+    QRadioButton *m_sceneButton = nullptr;
     int m_sceneStart = 0; // the scene's first frame (see setPlayRange())
     QLineEdit *m_path = nullptr;
     QComboBox *m_format = nullptr;
