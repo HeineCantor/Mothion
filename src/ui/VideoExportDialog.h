@@ -40,6 +40,7 @@ private:
     void formatChanged(); // the suffix of the file, and what the format can do
 
     int m_frameCount;
+    int m_sceneStart = 0; // the scene's first frame (see setPlayRange())
     QLineEdit *m_path = nullptr;
     QRadioButton *m_whole = nullptr;
     QRadioButton *m_custom = nullptr;

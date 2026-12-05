@@ -179,7 +179,7 @@ void DiscordPresence::onReadyRead()
 
 QString DiscordPresence::frameText() const
 {
-    return tr("Frame %1 / %2").arg(m_document->currentFrame() + 1).arg(m_document->document().frameCount());
+    return tr("Frame %1 / %2").arg(m_document->document().frameNumber(m_document->currentFrame())).arg(m_document->document().frameCount());
 }
 
 void DiscordPresence::scheduleUpdate()

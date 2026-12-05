@@ -90,14 +90,14 @@ bool isTimeRow(const QTreeWidgetItem *item)
     return item && kindOf(item) == Row::Layer && item->parent() && kindOf(item->parent()) == Row::Cel;
 }
 
-// Where a drawing is shown, 1-based as the timeline counts: "1–2, 5, 9–12".
-QString exposureText(const doc::Timing &timing, doc::DrawingId drawing)
+// Where a drawing is shown, numbered as the timeline counts (1-based as a rule): "1–2, 5, 9–12".
+QString exposureText(const doc::Timing &timing, doc::DrawingId drawing, int first)
 {
     QStringList runs;
     for (const doc::Exposure &e : timing.exposures())
         if (e.drawing == drawing)
-            runs << (e.length == 1 ? QString::number(e.start + 1)
-                                   : QStringLiteral("%1–%2").arg(e.start + 1).arg(e.end()));
+            runs << (e.length == 1 ? QString::number(e.start + first)
+                                   : QStringLiteral("%1–%2").arg(e.start + first).arg(e.end() - 1 + first));
     if (runs.isEmpty())
         return LayersPanel::tr("not shown");
     if (runs.size() > 4)
@@ -974,7 +974,7 @@ void LayersPanel::rebuildTree()
             m_pendingThumbnails.push_back(drawing->id);
             auto *frameText = new QLabel(QStringLiteral("%1\n%2").arg(
                                              tr("Frame %1").arg(QString::fromStdString(drawing->name)),
-                                             exposureText(cel.timing(), drawing->id)),
+                                             exposureText(cel.timing(), drawing->id, m_document->document().firstFrameNumber())),
                                          frameRow);
             frameText->setObjectName(QStringLiteral("frameText"));
             fh->addWidget(iconLabel(IconId::Frame, frameRow));
@@ -1137,7 +1137,7 @@ QString LayersPanel::shapeKey() const
                     break;
                 }
         for (const auto &[id, drawing] : cel.drawings()) {
-            key += QStringLiteral("d%1,%2,%3[").arg(id).arg(QString::fromStdString(drawing.name), exposureText(cel.timing(), id));
+            key += QStringLiteral("d%1,%2,%3[").arg(id).arg(QString::fromStdString(drawing.name), exposureText(cel.timing(), id, m_document->document().firstFrameNumber()));
             for (const doc::Layer &layer : drawing.layers)
                 key += QStringLiteral("%1k%2%3,").arg(layer.id).arg(int(layer.kind)).arg(layer.mask ? QLatin1Char('m') : QLatin1Char('-'));
             key += QLatin1Char(']');

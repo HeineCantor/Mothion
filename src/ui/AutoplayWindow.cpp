@@ -414,7 +414,7 @@ void AutoplayWindow::updateLoopBar()
 {
     static_cast<LoopBar *>(m_loopBar)
         ->setState(m_frameCount, loopStart(), loopEnd(), m_slider->style()->pixelMetric(QStyle::PM_SliderLength, nullptr, m_slider) / 2);
-    m_position->setText(QStringLiteral("%1 / %2").arg(m_frame + 1).arg(loopEnd() + 1)); // of the Timeline's range
+    m_position->setText(QStringLiteral("%1 / %2").arg(m_document->document().frameNumber(m_frame)).arg(m_document->document().frameNumber(loopEnd()))); // of the Timeline's range
 }
 
 void AutoplayWindow::documentChanged()
@@ -466,7 +466,7 @@ void AutoplayWindow::showFrame(int frame)
         const QSignalBlocker block(m_slider);
         m_slider->setValue(m_frame);
     }
-    m_position->setText(QStringLiteral("%1 / %2").arg(m_frame + 1).arg(loopEnd() + 1)); // to where the Timeline's range ends
+    m_position->setText(QStringLiteral("%1 / %2").arg(m_document->document().frameNumber(m_frame)).arg(m_document->document().frameNumber(loopEnd()))); // to where the Timeline's range ends
     std::vector<doc::DrawingId> shown = exposedAt(m_frame);
     // A drawing held over frames is not drawn again, unless its cel is moved differently on this one (its keys).
     std::vector<doc::CelPose> poses = posesAt(m_frame);

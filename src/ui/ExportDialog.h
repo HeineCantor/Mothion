@@ -45,6 +45,7 @@ private:
 
     int m_currentFrame;
     int m_frameCount;
+    int m_sceneStart = 0; // the scene's first frame (see setPlayRange())
     QLineEdit *m_path = nullptr;
     QComboBox *m_format = nullptr;
     QCheckBox *m_transparent = nullptr;

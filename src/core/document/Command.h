@@ -80,6 +80,7 @@ enum class CommandKind {
     Tween,
     EditCamera,
     SceneLength,
+    ShiftFrames,
     ChangeMask,
     EditMarkers,
     Flip,

@@ -793,6 +793,8 @@ signals:
     // The symmetry's axes were moved or turned (or another document came).
     void symmetryAxesChanged();
     void currentFrameChanged(int frame);
+    // Room was made at the start of the timeline (`frames` positive: everything went later) or taken away (negative).
+    void framesShifted(int frames);
     void currentCelChanged(doc::CelId cel);
     void currentLayerChanged(doc::LayerId layer);
     // Drawing on an empty frame of the selected cel made the frame and selected its layer.
@@ -875,6 +877,8 @@ private:
     doc::History m_history;
     doc::CelId m_currentCel = doc::kNoId;
     int m_currentFrame = 0;
+    int m_shownFirstNumber = 1; // the number of the first frame as the document had it when last published
+    static constexpr int kRoomBefore = 24; // frames made before the first when the cursor goes there
     std::optional<FloatingPaste> m_floating;
     std::map<doc::CelId, doc::CelMotion> m_keyPreview;
     // The motions of the cels with `keys` moved, each to the frame `to` gives for its own; false if that is refused (a

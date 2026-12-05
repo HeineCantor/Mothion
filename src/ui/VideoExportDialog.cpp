@@ -171,15 +171,16 @@ void VideoExportDialog::setPlayRange(int first, int last)
 {
     first = std::clamp(first, 0, kMaxFrame - 1);
     last = std::clamp(last, first, kMaxFrame - 1);
+    m_sceneStart = first; // the scene is from where it begins: the frames before it (room for the cursor) are not in it
     m_from->setValue(first + 1);
     m_to->setMinimum(m_from->value());
     m_to->setValue(last + 1);
-    (first != 0 || last != m_frameCount - 1 ? m_custom : m_whole)->setChecked(true);
+    (last != m_frameCount - 1 ? m_custom : m_whole)->setChecked(true);
 }
 
 int VideoExportDialog::firstFrame() const
 {
-    return m_whole->isChecked() ? 0 : m_from->value() - 1;
+    return m_whole->isChecked() ? m_sceneStart : m_from->value() - 1;
 }
 
 int VideoExportDialog::lastFrame() const

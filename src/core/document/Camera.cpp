@@ -195,6 +195,12 @@ bool Camera::removeKey(int frame)
     return true;
 }
 
+void Camera::shift(int frames)
+{
+    for (CameraKey &key : m_keys)
+        key.frame += frames;
+}
+
 bool Camera::moveKey(int from, int to)
 {
     to = std::max(0, to);

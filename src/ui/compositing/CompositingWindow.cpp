@@ -384,8 +384,9 @@ void CompositingWindow::syncBars()
 
 void CompositingWindow::updateLabels()
 {
-    m_frameLabel->setText(tr("%1 / %2").arg(m_playbar->value() + 1).arg(m_range->last() + 1)); // to where the range ends
-    m_rangeLabel->setText(tr("%1 – %2").arg(m_range->first() + 1).arg(m_range->last() + 1));
+    const int shift = m_document ? m_document->document().firstFrameNumber() : 1;
+    m_frameLabel->setText(tr("%1 / %2").arg(m_playbar->value() + shift).arg(m_range->last() + shift)); // to where the range ends
+    m_rangeLabel->setText(tr("%1 – %2").arg(m_range->first() + shift).arg(m_range->last() + shift));
 }
 
 void CompositingWindow::play()

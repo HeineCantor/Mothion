@@ -192,4 +192,28 @@ ChangeSet SetFrameRateCommand::revert(Document &doc)
     return changes;
 }
 
+namespace {
+ChangeSet allMoved()
+{
+    ChangeSet changes;
+    changes.structure = true;
+    changes.camera = true;
+    changes.markers = true;
+    changes.motion = true;
+    return changes;
+}
+} // namespace
+
+ChangeSet ShiftFramesCommand::apply(Document &doc)
+{
+    doc.shiftFrames(m_frames);
+    return allMoved();
+}
+
+ChangeSet ShiftFramesCommand::revert(Document &doc)
+{
+    doc.shiftFrames(-m_frames);
+    return allMoved();
+}
+
 } // namespace mothion::doc

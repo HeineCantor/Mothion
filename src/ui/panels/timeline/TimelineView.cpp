@@ -198,6 +198,12 @@ TimelineView::TimelineView(DocumentController *document, QWidget *parent)
         viewport()->update();
     });
     connect(m_document, &DocumentController::documentReplaced, this, [this] { m_selected.clear(); });
+    connect(m_document, &DocumentController::framesShifted, this, [this](int frames) {
+        m_selected.clear(); // the frames selected are others now
+        updateScrollBars(); // the room is in the range
+        // What was in view stays in view: the frames made at the start are to the left of it.
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() + frames * m_metrics.frameWidth);
+    });
     connect(m_document, &DocumentController::currentFrameChanged, this, [this](int frame) {
         ensureFrameVisible(frame);
         viewport()->update();
@@ -473,6 +479,12 @@ int TimelineView::rowAt(int y) const
 int TimelineView::frameAt(int x) const
 {
     return std::clamp(m_metrics.frameAt(x), 0, displayedFrames() - 1);
+}
+
+int TimelineView::cursorFrameAt(int x) const
+{
+    // The cursor may go before the first frame: making room there (see DocumentController::setCurrentFrame()).
+    return std::min(m_metrics.frameAt(x), displayedFrames() - 1);
 }
 
 int TimelineView::displayedFrames() const
@@ -1632,8 +1644,8 @@ void TimelineView::paintRuler(QPainter &p) const
     const int labelEvery = m.frameWidth >= 22 ? 1 : (m.frameWidth >= 10 ? 5 : 10);
     for (int f = first; f <= last; ++f) {
         const int x = m.frameX(f);
-        const int number = f + 1; // frames are shown 1-based, as animators count them
-        const bool labelled = number == 1 || number % labelEvery == 0;
+        const int number = m_document->document().frameNumber(f); // 1-based as a rule, as animators count them
+        const bool labelled = f == 0 || number % labelEvery == 0;
         p.setPen(palette().mid().color());
         p.drawLine(x, labelled ? m.rulerHeight - 10 : m.rulerHeight - 5, x, m.rulerHeight);
         if (labelled) {
@@ -1734,7 +1746,7 @@ void TimelineView::renameMarker(int frame)
     if (it == m_document->markers().end())
         return;
     bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("Marker"), tr("Name of the marker on frame %1:").arg(frame + 1),
+    const QString name = QInputDialog::getText(this, tr("Marker"), tr("Name of the marker on frame %1:").arg(m_document->document().frameNumber(frame)),
                                                QLineEdit::Normal, QString::fromStdString(it->second), &ok);
     if (ok)
         m_document->setMarker(frame, name.trimmed());
@@ -1823,7 +1835,7 @@ void TimelineView::paintCursor(QPainter &p) const
     const QRect badge(x, m.markerStrip + 1, std::max(m.frameWidth, 26), m.rulerHeight - m.markerStrip - 3);
     p.fillRect(badge, kCursorColor);
     p.setPen(Qt::white);
-    p.drawText(badge, Qt::AlignCenter, QString::number(frame + 1));
+    p.drawText(badge, Qt::AlignCenter, QString::number(m_document->document().frameNumber(frame)));
     p.setPen(QPen(kCursorColor, 1));
     const int cx = x + m.frameWidth / 2;
     p.drawLine(cx, m.rulerHeight, cx, viewport()->height());
@@ -1865,8 +1877,7 @@ void TimelineView::scrubTo(const QPoint &pos, bool selectCel)
         if (row >= 0)
             m_document->setCurrentCel(m_document->document().celAt(celIndexForRow(row)).id());
     }
-    const int frame = frameAt(pos.x());
-    m_document->setCurrentFrame(frame);
+    m_document->setCurrentFrame(cursorFrameAt(pos.x()));
     emit frameScrubbed(m_document->currentFrame());
 }
 
@@ -3008,7 +3019,7 @@ void TimelineView::paintKeyScale(QPainter &p) const
     const QString factor = s.typed.isEmpty() ? QString::number(s.pointer, 'f', 2) : s.typed;
     QString text = tr("Scale keys ×%1 from frame %2 · move the pointer or type a number · Enter or click: apply · Esc: cancel")
                        .arg(factor)
-                       .arg(s.pivot + 1);
+                       .arg(m_document->document().frameNumber(s.pivot));
     if (!s.fits)
         text += tr(" · two keys would land on one frame");
     const QFontMetrics fm(font());

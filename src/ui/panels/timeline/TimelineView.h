@@ -235,6 +235,7 @@ private:
     void showCelMenu(const QPoint &globalPos, const doc::Cel &cel);
     int rowAt(int y) const;              // -1 outside the rows
     int frameAt(int x) const;
+    int cursorFrameAt(int x) const; // as frameAt(), but before the first frame too
     // The eye and lock toggles in a row's header.
     QRect eyeRect(int row) const;
     QRect lockRect(int row) const;

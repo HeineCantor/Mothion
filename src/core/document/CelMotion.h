@@ -87,6 +87,8 @@ public:
     bool removeKey(Channel channel, int frame);                       // false if there is none
     // Moves a key to another frame; false if there is no key at `from`, or one already at `to`.
     bool moveKey(Channel channel, int from, int to);
+    // Every key `frames` later (earlier if negative); a value that is no key yet is let go.
+    void shift(int frames);
     // The same for every channel that has a key at the frame (false if none has; a move is refused if one of them
     // has a key at `to` already).
     bool setEasingAll(int frame, const Easing &easing);

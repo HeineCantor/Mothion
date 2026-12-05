@@ -382,6 +382,41 @@ bool sameShared(const Layer &a, const Layer &b)
 
 } // namespace
 
+void Document::shiftFrames(int frames)
+{
+    if (frames == 0)
+        return;
+    auto shiftCel = [frames](Cel &cel) {
+        if (frames > 0)
+            cel.timing().insertEmptyFrames(0, frames);
+        else
+            cel.timing().removeFrames(0, -frames);
+        CelMotion motion = cel.motion();
+        motion.shift(frames);
+        cel.setMotion(std::move(motion));
+        if (std::optional<BlenderLink> link = cel.blenderLink()) {
+            link->startFrame += frames;
+            cel.setBlenderLink(link);
+        }
+    };
+    for (const std::unique_ptr<Cel> &cel : m_cels)
+        shiftCel(*cel);
+    for (Cel *cel : layerCels())
+        shiftCel(*cel);
+    if (m_camera) {
+        m_camera->shift(frames);
+    }
+    std::map<int, std::string> markers;
+    for (const auto &[frame, name] : m_markers)
+        markers[frame + frames] = name;
+    m_markers = std::move(markers);
+    if (m_audio)
+        m_audio->offset += frames;
+    m_sceneStart = std::max(0, m_sceneStart + frames);
+    setFrameCount(m_frameCount + frames);
+    m_firstFrameNumber -= frames;
+}
+
 ChangeSet Document::syncTimeLayers()
 {
     ChangeSet changes;

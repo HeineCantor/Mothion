@@ -826,7 +826,7 @@ void ToolPropertiesPanel::syncAnimateFromDocument()
                 key = motion->keyAt(ch, frame);
     m_animateCel->setText(cel ? tr("Cel “%1”, frame %2%3")
                                     .arg(QString::fromStdString(cel->properties().name))
-                                    .arg(frame + 1)
+                                    .arg(m_document->document().frameNumber(frame))
                                     .arg(key ? tr(" (a key)")
                                           : motion && motion->hasTemporaryAt(frame)
                                               ? tr(" (not a key: it goes when you leave the frame, unless you press Cel key)")

@@ -1523,7 +1523,7 @@ void MainWindow::tweenFrames()
         QMessageBox::warning(this, tr("Tween frames"), reason.isEmpty() ? tr("No frames were made.") : reason);
         return;
     }
-    statusBar()->showMessage(tr("%n frame(s) made between frames %1 and %2", "", made).arg(dialog.from() + 1).arg(dialog.to() + 1),
+    statusBar()->showMessage(tr("%n frame(s) made between frames %1 and %2", "", made).arg(m_document->document().frameNumber(dialog.from())).arg(m_document->document().frameNumber(dialog.to())),
                              6000);
 }
 

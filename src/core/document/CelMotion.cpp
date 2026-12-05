@@ -198,6 +198,14 @@ bool CelMotion::removeKey(Channel channel, int frame)
     return true;
 }
 
+void CelMotion::shift(int frames)
+{
+    for (std::vector<CelKey> &keys : m_keys)
+        for (CelKey &key : keys)
+            key.frame += frames;
+    m_temporary.reset();
+}
+
 bool CelMotion::moveKey(Channel channel, int from, int to)
 {
     to = std::max(0, to);

@@ -81,9 +81,12 @@ namespace mothion::io {
 //
 // Format 27 adds the layers shown in one color (see LayerProperties::tinted): the table "tinted_layers".
 //
+// Format 28 adds the number shown for the first frame (see Document::firstFrameNumber()): the table "frame_numbering"
+// (one row, none for the usual 1).
+//
 // A save writes a new file next to the target and renames it over the old
 // one at the end, so a failed save never damages the previous file.
-inline constexpr int kProjectFormatVersion = 27;
+inline constexpr int kProjectFormatVersion = 28;
 inline constexpr char kProjectSuffix[] = "moth";
 inline constexpr char kOldProjectSuffix[] = "mothion"; // what projects were named before; they still open
 

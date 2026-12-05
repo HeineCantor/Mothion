@@ -39,6 +39,19 @@ public:
     FrameRate frameRate() const { return m_frameRate; }
     void setFrameRate(FrameRate rate) { m_frameRate = rate; }
 
+    // The number shown for the first frame (index 0): 1 as a rule; below that, the frames before it count down, and a
+    // negative one, from where the scene starts the animation counts out of zero, as the frames before it in a film
+    // count down. Only what is shown changes: frames are kept and asked for by their index, from 0.
+    int firstFrameNumber() const { return m_firstFrameNumber; }
+    void setFirstFrameNumber(int number) { m_firstFrameNumber = number; }
+    int frameNumber(int frame) const { return frame + m_firstFrameNumber; }
+    int frameIndex(int number) const { return number - m_firstFrameNumber; }
+
+    // Everything on the timeline `frames` later (earlier if negative): the exposures, keys, markers, sound, camera, the
+    // scene's start and its end. What is before moves with it (empty frames come at the start, or the first ones are
+    // taken away: they must be empty). The numbers shown stay with their frames. The undo of making room at the start.
+    void shiftFrames(int frames);
+
     // Scene length in frames (>= 1). Exposures may extend past it.
     int frameCount() const { return m_frameCount; }
     void setFrameCount(int count) { m_frameCount = count < 1 ? 1 : count; }
@@ -180,6 +193,7 @@ private:
     int m_height;
     FrameRate m_frameRate;
     int m_frameCount;
+    int m_firstFrameNumber = 1;
     Pixel m_paperColor = 0xffffffff;
     std::optional<AudioTrack> m_audio;
     std::optional<Camera> m_camera;

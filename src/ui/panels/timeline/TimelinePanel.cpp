@@ -363,8 +363,9 @@ TimelinePanel::TimelinePanel(DocumentController *document, tools::ToolState *too
     // those: the To is the scene's end.
     auto syncRange = [this, rangeFrom, rangeTo, fpsSpin] {
         const QSignalBlocker b1(rangeFrom), b2(rangeTo), b3(fpsSpin);
-        rangeFrom->setValue(m_player->firstFrame() + 1);
-        rangeTo->setValue(m_player->lastFrame() + 1);
+        const doc::Document &document = m_document->document();
+        rangeFrom->setValue(document.frameNumber(m_player->firstFrame()));
+        rangeTo->setValue(document.frameNumber(m_player->lastFrame()));
         fpsSpin->setValue(int(std::lround(m_document->document().frameRate().fps())));
         m_view->setPlayRange(m_player->firstFrame(), m_player->lastFrame());
     };
@@ -373,11 +374,11 @@ TimelinePanel::TimelinePanel(DocumentController *document, tools::ToolState *too
     connect(m_document, &DocumentController::structureChanged, this, syncRange);
     connect(m_document, &DocumentController::documentReplaced, this, syncRange);
     connect(rangeFrom, &QSpinBox::valueChanged, this, [this, rangeFrom] {
-        const int first = rangeFrom->value() - 1;
+        const int first = m_document->document().frameIndex(rangeFrom->value());
         m_player->setRange(first, TimelinePlayer::kSceneEnd); // the To stays (pushed on if the From passes it)
     });
     connect(rangeTo, &QSpinBox::valueChanged, this, [this, rangeTo] {
-        const int last = rangeTo->value() - 1;
+        const int last = m_document->document().frameIndex(rangeTo->value());
         const int first = std::min(m_player->firstFrame(), last); // the first frame stays at or before it
         m_player->setRange(first, last);
     });

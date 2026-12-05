@@ -58,6 +58,21 @@ private:
     FrameRate m_before;
 };
 
+// Room made at the start of the timeline: everything on it `frames` later (see Document::shiftFrames()), the empty frames
+// before it for the cursor and the drawings that go before the first one. Its undo takes them away again.
+class ShiftFramesCommand : public Command
+{
+public:
+    explicit ShiftFramesCommand(int frames) : m_frames(frames) {}
+
+    CommandKind kind() const override { return CommandKind::ShiftFrames; }
+    ChangeSet apply(Document &doc) override;
+    ChangeSet revert(Document &doc) override;
+
+private:
+    int m_frames;
+};
+
 // Factories: compute the edited timing from the cel's current one.
 // They return nullptr when the edit would change nothing (or is invalid).
 std::unique_ptr<Command> makeSetExposure(const Document &doc, CelId cel, int start, int length,

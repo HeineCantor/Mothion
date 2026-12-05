@@ -260,6 +260,7 @@ void DocumentController::replaceDocument(std::unique_ptr<doc::Document> document
     m_currentCel = m_document->celCount() > 0 ? m_document->celAt(m_document->celCount() - 1).id()
                                                   : doc::kNoId;
     m_currentFrame = 0;
+    m_shownFirstNumber = m_document->firstFrameNumber();
     m_mouthEdit = doc::kNoId;
     m_pathKeysCel = doc::kNoId;
     m_pathKeys.clear();
@@ -4205,6 +4206,7 @@ QString DocumentController::commandName(doc::CommandKind kind)
     case doc::CommandKind::Tween: return tr("tween");
     case doc::CommandKind::EditCamera: return tr("camera");
     case doc::CommandKind::SceneLength: return tr("scene length");
+    case doc::CommandKind::ShiftFrames: return tr("room before the first frame");
     case doc::CommandKind::EditMarkers: return tr("markers");
     case doc::CommandKind::Flip: return tr("flip");
     case doc::CommandKind::EditMotion: return tr("keyframes");
@@ -4278,6 +4280,13 @@ void DocumentController::publish(const doc::ChangeSet &changes)
         resolveCurrentLayer();
         emit structureChanged();
     }
+    // Room made at the start, or taken away (the first frame's number moved with the frames): the cursor stays with its
+    // frame, and what looks at frames is told.
+    if (const int moved = m_shownFirstNumber - m_document->firstFrameNumber(); moved != 0) {
+        m_shownFirstNumber = m_document->firstFrameNumber();
+        m_currentFrame = std::max(0, m_currentFrame + moved);
+        emit framesShifted(moved);
+    }
     for (const doc::ChangeSet::Pixels &p : changes.pixels)
         emit pixelsChanged(p.cel, p.drawing, boundsOf(p.tiles));
 }
@@ -4326,7 +4335,12 @@ void DocumentController::resolveCurrentLayer()
 
 void DocumentController::setCurrentFrame(int frame)
 {
-    frame = std::max(0, frame);
+    if (frame < 0) { // before the first: room is made there (a step of the history), and the cursor goes in it
+        interruptStroke();
+        const int room = std::max(kRoomBefore, -frame);
+        execute(std::make_unique<doc::ShiftFramesCommand>(room));
+        frame += room;
+    }
     if (frame == m_currentFrame)
         return;
     interruptStroke();

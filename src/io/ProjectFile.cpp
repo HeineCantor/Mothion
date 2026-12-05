@@ -111,6 +111,8 @@ const char *const kSchema[] = {
     "file_name text not null, model blob not null, primary key (layer, position))",
     // Format 27: the layers shown in one color, and which (ARGB).
     "create table tinted_layers (layer integer primary key references layers(id), color integer not null)",
+    // Format 28: the number shown for the first frame.
+    "create table frame_numbering (first integer not null)",
 };
 
 // Stored by name, so reordering the enum cannot change old files.
@@ -1028,6 +1030,15 @@ bool writeDocument(QSqlDatabase &db, const doc::Document &d, QString &failure)
             return false;
         }
     }
+    if (d.firstFrameNumber() != 1) {
+        QSqlQuery numbering(db);
+        numbering.prepare(QStringLiteral("insert into frame_numbering values (?)"));
+        numbering.addBindValue(d.firstFrameNumber());
+        if (!numbering.exec()) {
+            failure = sqlError(numbering);
+            return false;
+        }
+    }
     if (const doc::Document::SymmetryAxes &axes = d.symmetryAxes(); axes.placed) {
         QSqlQuery symmetry(db);
         symmetry.prepare(QStringLiteral("insert into symmetry values (?, ?, ?)"));
@@ -1427,6 +1438,9 @@ std::unique_ptr<doc::Document> readDocument(QSqlDatabase &db, QString &failure)
             d->setFrameCount(std::max({q.value(1).toInt(), q.value(0).toInt(), 0}) + 1);
         d->setSceneStart(std::clamp(q.value(0).toInt(), 0, d->frameCount() - 1));
     }
+
+    if (version >= 28 && q.exec(QStringLiteral("select first from frame_numbering")) && q.next())
+        d->setFirstFrameNumber(q.value(0).toInt());
 
     if (version >= 18 && q.exec(QStringLiteral("select x, y, angle from symmetry")) && q.next())
         d->setSymmetryAxes({true, q.value(0).toDouble(), q.value(1).toDouble(), q.value(2).toDouble()});

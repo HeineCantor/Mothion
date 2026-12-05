@@ -1,6 +1,8 @@
 // Tests for the UI layer: the timeline and the animation playback.
 
 #include "test_common.h"
+#include "io/ProjectFile.h"
+#include <QTemporaryDir>
 #include "ui/panels/MouthChartPanel.h"
 #include "io/RhubarbLipSync.h"
 #include "io/ZipaLipSync.h"
@@ -1759,6 +1761,64 @@ private slots:
         panel.player()->stop();
     }
 
+
+    // The cursor can go before the first frame: room is made there, everything on the timeline goes later (one undo step) and
+    // keeps its number, so the frames before the first count 0, -1, -2...; kept in the file.
+    void theCursorCanGoBeforeTheFirstFrame()
+    {
+        tools::ToolState state;
+        document::DocumentController controller;
+        ui::TimelinePanel panel(&controller, &state);
+        panel.show();
+        doc::Document &d = controller.documentForCommands();
+        const doc::CelId celId = controller.currentCel();
+        controller.execute(doc::makeNewDrawing(d, celId, 0, 2, "A").command);
+        controller.setCurrentFrame(0);
+        QVERIFY(controller.setMarker(0, QStringLiteral("start")));
+        const int count = d.frameCount();
+        QCOMPARE(d.frameNumber(0), 1);
+
+        controller.setCurrentFrame(-3); // three frames before the first: numbered -2
+        const int room = d.frameIndex(1); // where the first frame is now
+        QVERIFY(room >= 3);
+        QCOMPARE(controller.currentFrame(), room - 3);
+        QCOMPARE(d.frameNumber(controller.currentFrame()), -2);
+        QCOMPARE(d.frameNumber(room), 1); // it keeps its number
+        QCOMPARE(d.frameCount(), count + room);
+        QCOMPARE(d.sceneStart(), room); // the scene is where it was: the room is before it
+        QVERIFY(d.cel(celId)->timing().exposureAt(room) && !d.cel(celId)->timing().exposureAt(room - 1));
+        QCOMPARE(d.markers().begin()->first, room);
+        QCOMPARE(panel.player()->firstFrame(), room);
+
+        // Drawn on there like on any frame.
+        controller.execute(doc::makeNewDrawing(d, celId, controller.currentFrame(), 1, "B").command);
+        QVERIFY(d.cel(celId)->timing().exposureAt(controller.currentFrame()));
+        controller.undo();
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("before.moth"));
+        QString error;
+        QVERIFY2(io::saveProject(d, path, &error), qPrintable(error));
+        const auto back = io::loadProject(path, &error);
+        QVERIFY2(back, qPrintable(error));
+        QCOMPARE(back->firstFrameNumber(), 1 - room);
+        QCOMPARE(back->sceneStart(), room);
+
+        // One step undoes it all: the frames, the markers, the numbers.
+        controller.undo();
+        QCOMPARE(d.firstFrameNumber(), 1);
+        QCOMPARE(d.frameCount(), count);
+        QCOMPARE(d.sceneStart(), 0);
+        QVERIFY(d.cel(celId)->timing().exposureAt(0));
+        QCOMPARE(d.markers().begin()->first, 0);
+        QCOMPARE(controller.currentFrame(), 0);
+        controller.redo();
+        QCOMPARE(d.frameIndex(1), room);
+        // Inside the room already made, no more is made.
+        controller.setCurrentFrame(room - 1);
+        QCOMPARE(d.frameIndex(1), room);
+    }
 
     // The bar's buttons are icons, no words; two number boxes choose the frames that play, a third the speed.
     void theBarHasIconsAndSlidersForRangeAndSpeed()

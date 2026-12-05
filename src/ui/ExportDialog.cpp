@@ -160,12 +160,13 @@ void ExportDialog::setPlayRange(int first, int last)
 {
     first = std::clamp(first, 0, kMaxFrame - 1);
     last = std::clamp(last, first, kMaxFrame - 1);
+    m_sceneStart = first; // the scene is from where it begins: the frames before it (room for the cursor) are not in it
     {
         const QSignalBlocker blockFrom(m_from), blockTo(m_to);
         m_from->setValue(first + 1);
         m_to->setValue(last + 1);
     }
-    if (m_range->checkedId() != CurrentFrame && (first != 0 || last != m_frameCount - 1))
+    if (m_range->checkedId() != CurrentFrame && last != m_frameCount - 1)
         m_range->button(CustomRange)->setChecked(true);
     updateSummary();
 }
@@ -173,7 +174,7 @@ void ExportDialog::setPlayRange(int first, int last)
 int ExportDialog::firstFrame() const
 {
     switch (m_range->checkedId()) {
-    case WholeScene: return 0;
+    case WholeScene: return m_sceneStart;
     case CustomRange: return m_from->value() - 1;
     default: return m_currentFrame;
     }

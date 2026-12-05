@@ -94,6 +94,8 @@ public:
     bool removeKey(int frame);                       // false if there is none
     // Moves a key to another frame; false if there is no key at `from`, or one already at `to`.
     bool moveKey(int from, int to);
+    // Every key `frames` later (earlier if negative).
+    void shift(int frames);
 
     bool operator==(const Camera &) const = default;
 
