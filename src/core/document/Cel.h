@@ -118,7 +118,7 @@ public:
     const std::vector<TimeLayer> &timeLayers() const { return m_timeLayers; }
     void setTimeLayers(std::vector<TimeLayer> layers) { m_timeLayers = std::move(layers); }
     const TimeLayer *timeLayer(LayerId id) const;
-    // A time layer as it is in every drawing (what Document::syncTimeLayers() goes by); nullptr if not known yet.
+    // A time layer's settings as they are in every drawing, without pixels (what Document::syncTimeLayers() goes by); nullptr if not known yet.
     const Layer *timeContent(LayerId id) const;
     void setTimeContent(const Layer &layer) { m_timeContent[layer.id] = layer; }
     void forgetTimeContent(LayerId id) { m_timeContent.erase(id); }

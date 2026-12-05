@@ -18,7 +18,7 @@ using namespace mothion;
 
 namespace {
 
-// The time layer `id` in every drawing of `cel`: whether each has it, and the same pixels.
+// The time layer `id` in every drawing of `cel`: whether each has it, with the same settings (its pixels are each drawing's own).
 bool inEveryDrawing(const doc::Cel &cel, doc::LayerId id)
 {
     const doc::Layer *first = nullptr;
@@ -28,12 +28,8 @@ bool inEveryDrawing(const doc::Cel &cel, doc::LayerId id)
             return false;
         if (!first)
             first = layer;
-        else if (layer->image.tileCoords() != first->image.tileCoords()
-                 || layer->properties != first->properties)
+        else if (layer->properties != first->properties || layer->kind != first->kind)
             return false;
-        for (const doc::TileCoord &c : layer->image.tileCoords())
-            if (layer->image.tile(c) != first->image.tile(c))
-                return false;
     }
     return first != nullptr;
 }
@@ -57,8 +53,8 @@ class TestTimeLayer : public QObject
     Q_OBJECT
 
 private slots:
-    // A time layer is in every frame of its cel, the same in all of them: made in one frame it is in the others, a frame
-    // made later has it, what is drawn on it in one frame is in all; undo and redo go with it.
+    // A time layer is in every frame of its cel, with the same settings in all of them: made in one frame it is in the
+    // others, a frame made later has it; what is drawn on it is each frame's own; undo and redo go with it.
     void aTimeLayerIsTheSameInEveryFrame()
     {
         document::DocumentController controller;
@@ -78,22 +74,30 @@ private slots:
         QVERIFY(inEveryDrawing(cel, time));
         QCOMPARE(controller.undoText(), QStringLiteral("Undo new time layer"));
 
-        // Drawn on in frame A: in B too.
+        // Drawn on in frame A: B has its own drawing on the same layer, still empty.
         paintSquare(controller, 10, 10, 20);
         QVERIFY(inEveryDrawing(cel, time));
         const doc::Drawing *b = cel.drawingAt(5);
-        QCOMPARE(b->layer(time)->image.pixel(15, 15), 0xff000000u);
-        controller.undo();
-        QVERIFY(inEveryDrawing(cel, time));
+        QCOMPARE(cel.drawingAt(0)->layer(time)->image.pixel(15, 15), 0xff000000u);
         QCOMPARE(b->layer(time)->image.pixel(15, 15), 0u);
+        // And what is drawn in B stays in B.
+        controller.setCurrentFrame(5);
+        paintSquare(controller, 50, 50, 10, 0xff0000ffu);
+        QCOMPARE(b->layer(time)->image.pixel(55, 55), 0xff0000ffu);
+        QCOMPARE(cel.drawingAt(0)->layer(time)->image.pixel(55, 55), 0u);
+        controller.undo();
+        QCOMPARE(b->layer(time)->image.pixel(55, 55), 0u);
+        QCOMPARE(cel.drawingAt(0)->layer(time)->image.pixel(15, 15), 0xff000000u);
+        controller.undo();
+        QCOMPARE(cel.drawingAt(0)->layer(time)->image.pixel(15, 15), 0u);
         controller.redo();
-        QCOMPARE(b->layer(time)->image.pixel(15, 15), 0xff000000u);
+        QCOMPARE(cel.drawingAt(0)->layer(time)->image.pixel(15, 15), 0xff000000u);
 
-        // A frame made later has it, with what is drawn on it.
+        // A frame made later has the layer, empty.
         controller.execute(doc::makeNewDrawing(d, celId, 8, 4, "C").command);
         const doc::Drawing *c = cel.drawingAt(9);
         QVERIFY(c && c->layer(time));
-        QCOMPARE(c->layer(time)->image.pixel(15, 15), 0xff000000u);
+        QCOMPARE(c->layer(time)->image.pixel(15, 15), 0u);
         QVERIFY(inEveryDrawing(cel, time));
 
         // Renamed in one frame: in all.

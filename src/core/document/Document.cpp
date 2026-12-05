@@ -374,30 +374,10 @@ Cel Document::timeLayerAsCel(const Cel &cel, const TimeLayer &layer)
 
 namespace {
 
-bool sameTiles(const TiledImage &a, const TiledImage &b)
+// What the copies of a time layer share (see Layer::time): its settings, not its pixels, nor where it is in the stack.
+bool sameShared(const Layer &a, const Layer &b)
 {
-    if (a.tileCount() != b.tileCount())
-        return false;
-    for (const TileCoord &c : a.tileCoords())
-        if (a.tile(c) != b.tile(c))
-            return false;
-    return true;
-}
-
-// The same content (not where it is in the stack).
-bool sameLayer(const Layer &a, const Layer &b)
-{
-    return a.properties == b.properties && a.kind == b.kind && sameTiles(a.image, b.image)
-           && a.mask.has_value() == b.mask.has_value() && (!a.mask || sameTiles(*a.mask, *b.mask)) && a.strokes == b.strokes;
-}
-
-std::vector<TileCoord> unitedTiles(const TiledImage &a, const TiledImage &b)
-{
-    std::vector<TileCoord> out = a.tileCoords();
-    for (const TileCoord &c : b.tileCoords())
-        if (std::find(out.begin(), out.end(), c) == out.end())
-            out.push_back(c);
-    return out;
+    return a.properties == b.properties && a.kind == b.kind;
 }
 
 } // namespace
@@ -431,13 +411,17 @@ ChangeSet Document::syncTimeLayers()
                 if (place < 0)
                     place = i;
                 const Layer &copy = d.layers[std::size_t(i)];
-                if (!known || !sameLayer(copy, *known)) {
+                if (!known || !sameShared(copy, *known)) {
                     changed = &copy;
                     break;
                 }
             }
             if (changed) {
-                Layer content = *changed;
+                // Only the settings are the layer's own; each drawing keeps its pixels, mask and strokes.
+                Layer content;
+                content.id = changed->id;
+                content.properties = changed->properties;
+                content.kind = changed->kind;
                 content.time = true;
                 cel.setTimeContent(content);
             }
@@ -448,22 +432,18 @@ ChangeSet Document::syncTimeLayers()
                 Drawing &drawing = *cel.drawing(id);
                 Layer *copy = drawing.layer(t.id);
                 if (!copy) {
+                    // A drawing made later: the layer is in it, empty.
                     const int at = std::clamp(place < 0 ? int(drawing.layers.size()) : place, 0, int(drawing.layers.size()));
                     drawing.layers.insert(drawing.layers.begin() + at, *content);
                     changes.structure = true;
                     continue;
                 }
-                if (sameLayer(*copy, *content))
+                if (sameShared(*copy, *content))
                     continue;
-                if (copy->properties != content->properties || copy->kind != content->kind
-                    || copy->mask.has_value() != content->mask.has_value())
-                    changes.structure = true;
-                changes.pixels.push_back({cel.id(), id, t.id, unitedTiles(copy->image, content->image)});
+                changes.structure = true;
+                changes.pixels.push_back({cel.id(), id, t.id, copy->image.tileCoords()});
                 copy->properties = content->properties;
                 copy->kind = content->kind;
-                copy->image = content->image;
-                copy->mask = content->mask;
-                copy->strokes = content->strokes;
                 copy->time = true;
             }
         }
