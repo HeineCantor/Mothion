@@ -832,6 +832,8 @@ signals:
     void documentReplaced();
     // A floating paste is ready (beginFloatingPaste()): the canvas takes it up in the Transform tool.
     void floatingPasteStarted();
+    // Layers were copied (copyLayers()): the pixels copied on the canvas before are no longer the last copy.
+    void layersCopied();
 
 private:
     // Whether a 3D layer's models can not be changed: its cel or it locked, or `model` no 3D layer's cel.

@@ -5,6 +5,8 @@
 #include "canvas/CanvasView.h"
 #include "ui/Theme.h"
 #include "test_common.h"
+#include "canvas/VectorRender.h"
+#include "ui/panels/LayersPanel.h"
 #include "ui/ImportSequenceDialog.h"
 
 class TestUiWindow : public QObject
@@ -41,6 +43,105 @@ private slots:
         QVERIFY(!play->isChecked());
         QVERIFY(canvas->hasFocus());
         canvas->setAttribute(Qt::WA_UnderMouse, false);
+    }
+
+    // Paste takes the last copy. Layers copied once do not take Ctrl+V from strokes cut on the canvas afterwards, with
+    // the Layers panel's row in focus (it replaced the layer with the copied ones); and layers copied after the strokes do.
+    void pasteTakesTheLastCopy()
+    {
+        ui::MainWindow window;
+        window.resize(1400, 900);
+        window.show();
+        window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto *controller = window.findChild<document::DocumentController *>();
+        auto *state = window.findChild<tools::ToolState *>();
+        auto *view = window.findChild<canvas::CanvasView *>();
+        auto *layers = window.findChild<ui::LayersPanel *>();
+        auto *tree = layers ? layers->findChild<QTreeWidget *>() : nullptr;
+        QVERIFY(controller && state && view && layers && tree);
+        auto act = [&](const QString &text) {
+            for (QAction *a : window.findChildren<QAction *>())
+                if (a->text().remove('&') == text) {
+                    a->trigger();
+                    return true;
+                }
+            return false;
+        };
+        doc::Document &d = controller->documentForCommands();
+        controller->execute(doc::makeNewDrawing(d, controller->currentCel(), 0, 1, "Line").command);
+        auto line = [](double y) {
+            doc::VectorStroke l;
+            l.size = 20;
+            l.color = 0xFFC81E1E;
+            for (int i = 0; i < 40; ++i) {
+                brush::BrushInput in;
+                in.x = 100 + i * 4;
+                in.y = y;
+                in.pressure = 1;
+                l.points.push_back(in);
+            }
+            return l;
+        };
+        QVERIFY(controller->addLayer(true, doc::LayerKind::Vector));
+        const doc::LayerId from = controller->currentLayer();
+        QVERIFY(controller->addLayer(true, doc::LayerKind::Vector));
+        const doc::LayerId other = controller->currentLayer();
+        QVERIFY(controller->addLayer(true, doc::LayerKind::Vector));
+        const doc::LayerId to = controller->currentLayer();
+        auto layer = [&](doc::LayerId id) {
+            return d.layer(controller->currentCel(), controller->currentDrawingId(), id);
+        };
+        auto fill = [&](doc::LayerId id, std::vector<doc::VectorStroke> strokes) {
+            layer(id)->strokes = std::move(strokes);
+            mothion::canvas::drawStrokes(layer(id)->image, layer(id)->strokes, *state, {});
+        };
+        fill(from, {line(120), line(200), line(280)});
+        fill(other, {line(400)});
+        fill(to, {line(500), line(560)});
+
+        // 1. Layers copied before, then strokes cut: Ctrl+V pastes the strokes, with the row of the layer in focus.
+        controller->setCurrentLayer(other);
+        QCoreApplication::processEvents();
+        tree->setFocus();
+        layers->copyLayers();
+        QVERIFY(controller->hasCopiedLayers());
+        controller->setCurrentLayer(from);
+        controller->selectStrokes({0, 1}, *state);
+        view->setFocus();
+        QVERIFY(act("Cut"));
+        QVERIFY(!controller->hasCopiedLayers()); // the last copy is the strokes
+        QCOMPARE(layer(from)->strokes.size(), std::size_t(1));
+        controller->setCurrentLayer(to);
+        tree->setFocus();
+        QVERIFY(layers->hasRowFocus());
+        const std::size_t layersBefore = controller->currentDrawing()->layers.size();
+        QVERIFY(act("Paste"));
+        QCoreApplication::processEvents();
+        QTest::keyClick(view, Qt::Key_Return);
+        QCoreApplication::processEvents();
+        QCOMPARE(controller->currentDrawing()->layers.size(), layersBefore);
+        QVERIFY(layer(to));
+        QCOMPARE(layer(to)->strokes.size(), std::size_t(4)); // its own two, and the two pasted
+
+        // 2. Strokes cut before, then layers copied: Ctrl+V pastes the layers, not the strokes.
+        controller->setCurrentLayer(from);
+        controller->selectStrokes({0}, *state);
+        view->setFocus();
+        QVERIFY(act("Cut"));
+        controller->setCurrentLayer(other);
+        QCoreApplication::processEvents();
+        tree->setFocus();
+        layers->copyLayers();
+        QVERIFY(controller->hasCopiedLayers());
+        controller->setCurrentLayer(to);
+        tree->setFocus();
+        const std::size_t strokesTo = layer(to)->strokes.size();
+        QVERIFY(act("Paste"));
+        QCoreApplication::processEvents();
+        QCOMPARE(controller->currentDrawing()->layers.size(), layersBefore); // the layer made way for the copied one
+        QVERIFY(!layer(to));
+        Q_UNUSED(strokesTo);
     }
 
     // Closing the window with the theme's style sheet on: the panels are restyled as they are taken apart, and must not

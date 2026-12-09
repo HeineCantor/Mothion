@@ -188,6 +188,11 @@ MainWindow::MainWindow(QWidget *parent)
     m_lastInput.start();
     connect(m_autosaveTimer, &QTimer::timeout, this, &MainWindow::autosaveTick);
     connect(m_document, &document::DocumentController::historyChanged, this, [this] { m_autosaveDirty = true; });
+    // Paste takes the last copy: layers copied now replace what the canvas copied before.
+    connect(m_document, &document::DocumentController::layersCopied, this, [this] {
+        QGuiApplication::clipboard()->clear();
+        m_vectorCopy.clear();
+    });
     connect(&tools::Preferences::instance(), &tools::Preferences::changed, this, &MainWindow::applyAutosaveInterval);
     applyAutosaveInterval();
 

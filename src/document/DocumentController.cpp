@@ -1423,6 +1423,7 @@ bool DocumentController::copyLayers(const std::vector<LayerRef> &layers, QString
         return false;
     }
     m_copiedLayers = std::move(copied); // the pixels shared with the originals until one is painted
+    emit layersCopied(); // what was copied before on the canvas is not what Paste takes any more
     return true;
 }
 
@@ -4069,6 +4070,7 @@ QImage DocumentController::copyPixels(QPoint *origin, QString *reason)
                                   .inside;
         }
     }
+    m_copiedLayers.clear(); // the last copy is what Paste takes: pixels and strokes now, not layers
     return area.copy(crop);
 }
 
